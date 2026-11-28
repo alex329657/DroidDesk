@@ -125,7 +125,13 @@ class _SetupProgressScreenState extends State<SetupProgressScreen> {
           gradient: DroidTheme.backgroundGradient,
         ),
         child: SafeArea(
-          child: Padding(
+          // Scrolls when the content is taller than the screen (cover screen, split
+          // screen, long install log), while the Spacers still centre it otherwise.
+          child: CustomScrollView(
+            slivers: [
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
             child: Column(
               children: [
@@ -278,6 +284,9 @@ class _SetupProgressScreenState extends State<SetupProgressScreen> {
                 const SizedBox(height: 48),
               ],
             ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

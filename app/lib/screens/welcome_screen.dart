@@ -20,7 +20,12 @@ class WelcomeScreen extends StatelessWidget {
           gradient: DroidTheme.backgroundGradient,
         ),
         child: SafeArea(
-          child: Padding(
+          // Scrollable on short screens (Fold cover screen in landscape, split screen).
+          child: CustomScrollView(
+            slivers: [
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Padding(
             padding: const EdgeInsets.fromLTRB(28, 24, 28, 28),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -124,6 +129,9 @@ class WelcomeScreen extends StatelessWidget {
                 ),
               ],
             ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
