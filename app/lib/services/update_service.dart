@@ -26,7 +26,11 @@ class AppRelease {
 
 /// Checks GitHub Releases for a newer DroidDesk build.
 class UpdateService {
-  static const repo = 'orailnoor/DroidDesk';
+  /// Releases come from this fork. Override with --dart-define=DROIDDESK_UPDATE_REPO=owner/name.
+  static const repo = String.fromEnvironment(
+    'DROIDDESK_UPDATE_REPO',
+    defaultValue: 'alex329657/DroidDesk',
+  );
   // Test builds can point at a local mock: --dart-define=DROIDDESK_UPDATE_URL=http://...
   static const _latestUrl = String.fromEnvironment(
     'DROIDDESK_UPDATE_URL',

@@ -1,6 +1,6 @@
 # Releasing DroidDesk
 
-The app checks `https://api.github.com/repos/orailnoor/DroidDesk/releases/latest`
+The app checks `https://api.github.com/repos/alex329657/DroidDesk/releases/latest`
 when it opens (at most every 6 hours) and offers the update in-app. A release
 reaches users only if it follows these steps.
 

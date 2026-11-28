@@ -312,7 +312,15 @@ object AndroidAppBridge {
             var client: LocalSocket? = null
             try {
                 client = socket.accept()
-                val command = client.inputStream.bufferedReader().readLine()?.trim().orEmpty()
+                // The socket lives in the abstract namespace, which other apps can reach.
+                // Accept only our own Linux session (same UID) or a root chroot session.
+                val peerUid = runCatching { client.peerCredentials.uid }.getOrDefault(-1)
+                if (peerUid != android.os.Process.myUid() && peerUid != 0) {
+                    Log.w(TAG, "Rejected Android app launcher request from uid $peerUid")
+                    continue
+                }
+                // Bound the request so a misbehaving client cannot make us buffer a huge line.
+                val command = client.inputStream.bufferedReader().readBoundedLine(256)
                 if (command.startsWith("action:")) {
                     launchSystemAction(context, command.removePrefix("action:"))
                 } else {
@@ -324,6 +332,16 @@ object AndroidAppBridge {
                 runCatching { client?.close() }
             }
         }
+    }
+
+    private fun java.io.BufferedReader.readBoundedLine(limit: Int): String {
+        val line = StringBuilder()
+        while (line.length < limit) {
+            val ch = read()
+            if (ch < 0 || ch == '\n'.code) break
+            line.append(ch.toChar())
+        }
+        return line.toString().trim()
     }
 
     private fun launchPackage(context: Context, packageName: String): Boolean {

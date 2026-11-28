@@ -71,13 +71,22 @@ class X11InputController(
 
     companion object {
         private const val KEY_MODE = "mode"
+        /** Default scale; the active one comes from the per-screen display profile. */
         const val DISPLAY_SCALE_PERCENT = 150
 
-        /** Must run before LorieView is measured so Xwayland starts at the scaled resolution. */
-        fun configureDisplayScale() {
+        /** Scale currently applied to the X11 display, in percent. */
+        val currentScalePercent: Int
+            get() = MainActivity.getPrefs().displayScale.get().takeIf { it > 0 } ?: DISPLAY_SCALE_PERCENT
+
+        /**
+         * Must run before LorieView is measured so Xwayland starts at the scaled resolution.
+         * Calling it again with a new [scalePercent] and re-laying out LorieView resizes the
+         * running X screen (RandR), e.g. after folding or unfolding the phone.
+         */
+        fun configureDisplayScale(scalePercent: Int = DISPLAY_SCALE_PERCENT) {
             MainActivity.getPrefs().apply {
                 displayResolutionMode.put("scaled")
-                displayScale.put(DISPLAY_SCALE_PERCENT)
+                displayScale.put(scalePercent)
                 displayStretch.put(true)
                 scaleTouchpad.put(true)
             }

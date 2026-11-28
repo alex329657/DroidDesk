@@ -30,6 +30,11 @@ import android.widget.TextView
 import android.view.Gravity
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
+import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import com.orailnoor.droiddesk.R
 import com.orailnoor.droiddesk.service.DroidDeskService
 import com.termux.x11.MainActivity as TermuxMainActivity
@@ -59,6 +64,17 @@ class DesktopActivity : Activity() {
     private var x11ServiceClient: X11ServiceClient? = null
     private var inputController: X11InputController? = null
     private var inputModeButton: Button? = null
+    private var scaleButton: Button? = null
+    private var currentScreen: DisplayProfiles.Screen? = null
+    private var flexPanel: FlexModePanel? = null
+    private var layoutInfoTracker: WindowInfoTrackerCallbackAdapter? = null
+    private var lastLayoutInfo: WindowLayoutInfo? = null
+    private val layoutInfoListener = androidx.core.util.Consumer<WindowLayoutInfo> { info ->
+        runOnUiThread {
+            lastLayoutInfo = info
+            applyFoldPosture(info)
+        }
+    }
     private var controlOverlay: LinearLayout? = null
     private var collapsedControl: View? = null
     private val collapsedFadeHandler = Handler(Looper.getMainLooper())
@@ -164,6 +180,127 @@ class DesktopActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Fold posture (Flex Mode) updates from Jetpack WindowManager.
+        val tracker = layoutInfoTracker
+            ?: WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)).also { layoutInfoTracker = it }
+        runCatching { tracker.addWindowLayoutInfoListener(this, mainExecutor, layoutInfoListener) }
+            .onFailure { Log.w(TAG, "Fold posture tracking unavailable", it) }
+    }
+
+    override fun onStop() {
+        runCatching { layoutInfoTracker?.removeWindowLayoutInfoListener(layoutInfoListener) }
+        super.onStop()
+    }
+
+    /**
+     * Folding/unfolding, rotation, split-screen and DeX all arrive here (the activity
+     * handles these config changes itself, so the X session keeps running). Switch to
+     * the scale stored for the new screen and keep the floating controls on screen.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (lorieView == null) return
+        applyDisplayProfile()
+        placeholder.post {
+            controlOverlay?.let(::keepOnScreen)
+            collapsedControl?.let(::keepOnScreen)
+        }
+    }
+
+    private fun applyDisplayProfile() {
+        val screen = DisplayProfiles.current(this)
+        val scale = DisplayProfiles.scaleFor(this, screen)
+        val changed = screen != currentScreen || scale != X11InputController.currentScalePercent
+        currentScreen = screen
+        if (!changed) return
+        Log.i(TAG, "Display profile ${screen.name}: scale $scale%")
+        setDisplayScale(scale)
+    }
+
+    private fun cycleDisplayScale() {
+        val screen = currentScreen ?: DisplayProfiles.current(this).also { currentScreen = it }
+        val scale = DisplayProfiles.cycleScale(this, screen)
+        setDisplayScale(scale)
+        Toast.makeText(this, "${screen.label}: $scale%", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Resizes the running X screen; LorieView re-measures and sends the new geometry. */
+    private fun setDisplayScale(scale: Int) {
+        X11InputController.configureDisplayScale(scale)
+        scaleButton?.text = "$scale%"
+        updateControlsDockMargin()
+        lorieView?.requestLayout()
+    }
+
+    private fun updateControlsDockMargin() {
+        val density = resources.displayMetrics.density
+        val dockHeight = XfceMobileProfile.DOCK_SIZE_PX * X11InputController.currentScalePercent / 100
+        val panelHeight = flexPanel?.let { placeholder.height - (it.layoutParams as FrameLayout.LayoutParams).topMargin } ?: 0
+        listOf(controlOverlay, collapsedControl).forEach { view ->
+            val params = view?.layoutParams as? FrameLayout.LayoutParams ?: return@forEach
+            params.bottomMargin = panelHeight + dockHeight + (8 * density).toInt()
+            view.layoutParams = params
+        }
+    }
+
+    /**
+     * Flex Mode: when the phone is half-folded with a horizontal hinge (laptop posture),
+     * show the desktop above the hinge and a trackpad/keys panel below it.
+     */
+    private fun applyFoldPosture(info: WindowLayoutInfo) {
+        val view = lorieView ?: return
+        val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull {
+            it.state == FoldingFeature.State.HALF_OPENED &&
+                it.orientation == FoldingFeature.Orientation.HORIZONTAL
+        }
+        if (fold == null) {
+            exitFlexMode(view)
+            return
+        }
+        val location = IntArray(2)
+        placeholder.getLocationInWindow(location)
+        val hingeTop = (fold.bounds.top - location[1]).coerceAtLeast(0)
+        val hingeBottom = (fold.bounds.bottom - location[1]).coerceAtLeast(hingeTop)
+        if (hingeTop <= 0 || hingeBottom >= placeholder.height) {
+            exitFlexMode(view)
+            return
+        }
+        enterFlexMode(view, hingeTop, hingeBottom)
+    }
+
+    private fun enterFlexMode(view: LorieView, hingeTop: Int, hingeBottom: Int) {
+        view.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hingeTop, Gravity.TOP)
+        val panel = flexPanel ?: FlexModePanel(this, { lorieView }, ::toggleKeyboard).also {
+            flexPanel = it
+            placeholder.addView(it, FlexModePanel.paramsBelowHinge(hingeBottom))
+            Log.i(TAG, "Entered Flex Mode, hinge at $hingeTop..$hingeBottom")
+        }
+        (panel.layoutParams as FrameLayout.LayoutParams).let { params ->
+            if (params.topMargin != hingeBottom) {
+                params.topMargin = hingeBottom
+                panel.layoutParams = params
+            }
+        }
+        controlOverlay?.bringToFront()
+        collapsedControl?.bringToFront()
+        if (!desktopRevealed) loadingOverlay?.bringToFront()
+        updateControlsDockMargin()
+    }
+
+    private fun exitFlexMode(view: LorieView) {
+        val panel = flexPanel ?: return
+        placeholder.removeView(panel)
+        flexPanel = null
+        view.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        )
+        updateControlsDockMargin()
+        Log.i(TAG, "Left Flex Mode")
+    }
+
     override fun onResume() {
         super.onResume()
         enableImmersiveMode()
@@ -248,7 +385,9 @@ class DesktopActivity : Activity() {
 
     private fun setupLorieView() {
         Log.i(TAG, "Setting up LorieView")
-        X11InputController.configureDisplayScale()
+        val screen = DisplayProfiles.current(this)
+        currentScreen = screen
+        X11InputController.configureDisplayScale(DisplayProfiles.scaleFor(this, screen))
         TermuxMainActivity.getInstance().initLorieView(this)
         lorieView = TermuxMainActivity.getInstance().lorieView
 
@@ -267,6 +406,8 @@ class DesktopActivity : Activity() {
         placeholder.addView(lorieView, params)
         loadingOverlay?.bringToFront()
         Log.i(TAG, "LorieView added to placeholder")
+        // A posture reported before LorieView existed (e.g. opened half-folded) applies now.
+        lastLayoutInfo?.let(::applyFoldPosture)
 
         // Start X server only after the Surface is actually created/changed.
         surfaceCallback = object : SurfaceHolder.Callback {
@@ -374,6 +515,19 @@ class DesktopActivity : Activity() {
                 Toast.makeText(this@DesktopActivity, "Input mode: $text", Toast.LENGTH_SHORT).show()
             }
         }
+        scaleButton = Button(this).apply {
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = pressRipple()
+            stateListAnimator = null
+            setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+            contentDescription = "Change desktop scale for this screen"
+            text = "${X11InputController.currentScalePercent}%"
+            setOnClickListener { cycleDisplayScale() }
+        }
         val hideButton = iconButton(R.drawable.ic_dd_close, "Hide desktop controls").apply {
             setOnClickListener { setControlsCollapsed(true) }
         }
@@ -387,6 +541,9 @@ class DesktopActivity : Activity() {
             setPadding(pad, pad, pad, pad)
             addView(keyboardButton, LinearLayout.LayoutParams(buttonHeight, buttonHeight))
             addView(inputModeButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, buttonHeight,
+            ))
+            addView(scaleButton, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, buttonHeight,
             ))
             addView(hideButton, LinearLayout.LayoutParams(buttonHeight, buttonHeight))
@@ -404,7 +561,7 @@ class DesktopActivity : Activity() {
         }
 
         // Sit just above XFCE's bottom dock, which is scaled up with the X11 display.
-        val dockHeight = XfceMobileProfile.DOCK_SIZE_PX * X11InputController.DISPLAY_SCALE_PERCENT / 100
+        val dockHeight = XfceMobileProfile.DOCK_SIZE_PX * X11InputController.currentScalePercent / 100
         val overlayParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -629,7 +786,7 @@ class DesktopActivity : Activity() {
 
                     // Setup Android App Integration
                     val rootfsPath = chrootRuntime.getRootfsPath()
-                    chrootRuntime.executeCommand("mkdir -p /tmp && mkfifo /tmp/android_intent_pipe && chmod 666 /tmp/android_intent_pipe") {}
+                    chrootRuntime.executeCommand("mkdir -p /tmp && (test -p /tmp/android_intent_pipe || mkfifo /tmp/android_intent_pipe) && chmod 600 /tmp/android_intent_pipe") {}
                     AndroidAppSync.syncApps(this@DesktopActivity, rootfsPath)
                     startIntentListener(rootfsPath)
                 } else {
@@ -816,6 +973,10 @@ class DesktopActivity : Activity() {
     }
 
     private fun launchAndroidApp(packageName: String) {
+        if (!packageName.matches(Regex("[A-Za-z0-9_.]{1,255}"))) {
+            Log.w(TAG, "Ignoring malformed Android package name from the Linux session")
+            return
+        }
         try {
             val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             if (launchIntent != null) {

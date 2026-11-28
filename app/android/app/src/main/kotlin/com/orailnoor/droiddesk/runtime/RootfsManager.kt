@@ -37,6 +37,19 @@ class RootfsManager(private val context: Context) {
             "kali" to "https://kali.download/nethunter-images/current/rootfs/kali-nethunter-rootfs-minimal-arm64.tar.xz"
         )
 
+        /**
+         * Where each tarball's SHA-256 comes from. A versioned Ubuntu release never changes,
+         * so its hash is pinned; Alpine publishes a sidecar file and Kali's "current" image
+         * moves, so those are read from the mirror's own checksum list over HTTPS.
+         */
+        private val PINNED_SHA256 = mapOf(
+            "ubuntu" to "04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2",
+        )
+        private val CHECKSUM_URLS = mapOf(
+            "alpine" to "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/aarch64/alpine-minirootfs-3.20.0-aarch64.tar.gz.sha256",
+            "kali" to "https://kali.download/nethunter-images/current/rootfs/SHA256SUMS",
+        )
+
         val DISTRO_NAMES = mapOf(
             "ubuntu" to "Ubuntu 24.04 Base",
             "alpine" to "Alpine Linux 3.20",
@@ -139,9 +152,10 @@ class RootfsManager(private val context: Context) {
                 if (connection.responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
                     connection.responseCode == HttpURLConnection.HTTP_MOVED_PERM ||
                     connection.responseCode == HttpURLConnection.HTTP_SEE_OTHER) {
-                    val redirectUrl = connection.getHeaderField("Location")
+                    val redirectUrl = URL(URL(url), connection.getHeaderField("Location"))
                     connection.disconnect()
-                    val newConnection = URL(redirectUrl).openConnection() as HttpURLConnection
+                    require(redirectUrl.protocol == "https") { "Refusing non-HTTPS redirect" }
+                    val newConnection = redirectUrl.openConnection() as HttpURLConnection
                     if (downloadedBytes > 0) {
                         newConnection.setRequestProperty("Range", "bytes=$downloadedBytes-")
                     }
@@ -226,6 +240,9 @@ class RootfsManager(private val context: Context) {
                     return@thread
                 }
 
+                onProgress(0.05, "Verifying download checksum...")
+                verifyTarball(distro, tarball)
+
                 // Clean previous rootfs
                 if (rootfsDir.exists()) {
                     rootfsDir.deleteRecursively()
@@ -287,6 +304,66 @@ class RootfsManager(private val context: Context) {
                 onProgress(-1.0, "Extraction failed: ${e.message}")
             }
         }
+    }
+
+    // ── Integrity ──
+
+    /** Fails (and deletes the tarball) unless its SHA-256 matches the distro's published value. */
+    private fun verifyTarball(distro: String, tarball: File) {
+        val expected = (PINNED_SHA256[distro] ?: fetchPublishedSha256(distro, fileNameOf(distro)))
+            .lowercase()
+        val actual = sha256(tarball)
+        if (actual != expected) {
+            tarball.delete()
+            throw SecurityException(
+                "Checksum mismatch for ${tarball.name}: expected $expected, got $actual. " +
+                    "The download was removed; please try again."
+            )
+        }
+        Log.i(TAG, "Verified ${tarball.name} sha256=$actual")
+    }
+
+    private fun fileNameOf(distro: String): String =
+        DISTRO_URLS.getValue(distro).substringAfterLast('/')
+
+    private fun fetchPublishedSha256(distro: String, fileName: String): String {
+        val url = URL(CHECKSUM_URLS[distro] ?: error("No checksum source for $distro"))
+        require(url.protocol == "https")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+        }
+        try {
+            check(connection.responseCode == HttpURLConnection.HTTP_OK) {
+                "Could not fetch checksum list (HTTP ${connection.responseCode})"
+            }
+            val lines = connection.inputStream.bufferedReader().use { it.readText() }.lines()
+            // Formats: "<hash>  <name>", "<hash> *<name>", or a sidecar holding only "<hash>".
+            val hashes = lines.mapNotNull { line ->
+                val parts = line.trim().split(Regex("\\s+"), limit = 2)
+                val hash = parts.firstOrNull()?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+                    ?: return@mapNotNull null
+                val name = parts.getOrNull(1)?.trimStart('*')
+                if (name == null || name == fileName || name.endsWith("/$fileName")) hash else null
+            }
+            return hashes.singleOrNull()
+                ?: throw SecurityException("No checksum published for $fileName")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     // ── Post-install Configuration ──
