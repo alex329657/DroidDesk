@@ -96,6 +96,13 @@ object AppUpdater {
         var current = url
         var redirects = 0
         while (true) {
+            // Every hop, including redirects to the release CDN, must stay on HTTPS
+            // (plain HTTP only for a local mock server used in test builds).
+            val hop = URL(current)
+            val localMock = hop.protocol == "http" && hop.host in setOf("127.0.0.1", "localhost")
+            if (!hop.protocol.equals("https", ignoreCase = true) && !localMock) {
+                throw UpdateException("insecure", "Updates are only downloaded over HTTPS")
+            }
             val connection = (URL(current).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000

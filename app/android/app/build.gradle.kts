@@ -96,3 +96,9 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Fold posture (Flex Mode) and display-feature reporting on foldables.
+    implementation("androidx.window:window:1.3.0")
+    implementation("androidx.window:window-java:1.3.0")
+}
