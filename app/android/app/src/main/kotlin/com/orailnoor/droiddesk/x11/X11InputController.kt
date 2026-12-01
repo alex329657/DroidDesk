@@ -58,9 +58,21 @@ class X11InputController(
         lorieView.setCallback(null)
     }
 
+    /**
+     * Temporarily forces an input mode without remembering it (Flex mode turns the lower half
+     * of the screen into a trackpad). Pass null to return to the user's own mode.
+     */
+    fun overrideMode(forced: Int?) {
+        applyInputMode(forced ?: mode)
+    }
+
     private fun setMode(newMode: Int) {
         mode = newMode
         savedModes.edit().putInt(KEY_MODE, newMode).apply()
+        applyInputMode(newMode)
+    }
+
+    private fun applyInputMode(newMode: Int) {
         val prefs = MainActivity.getPrefs()
         prefs.touchMode.put(newMode.toString())
         inputHandler.reloadPreferences(prefs)
@@ -71,13 +83,24 @@ class X11InputController(
 
     companion object {
         private const val KEY_MODE = "mode"
-        const val DISPLAY_SCALE_PERCENT = 150
+        /** Upstream phone default; the Fold7 build picks a per-panel value (FoldDisplayProfile). */
+        const val DEFAULT_DISPLAY_SCALE_PERCENT = 150
 
-        /** Must run before LorieView is measured so Xwayland starts at the scaled resolution. */
-        fun configureDisplayScale() {
+        /** Scale currently applied to the X server; overlays use it to clear the XFCE dock. */
+        @Volatile
+        var displayScalePercent: Int = DEFAULT_DISPLAY_SCALE_PERCENT
+            private set
+
+        /**
+         * Must run before LorieView is measured so the X server starts at the scaled resolution.
+         * Calling it again later (fold/unfold, DeX) followed by LorieView.triggerCallback()
+         * resizes the running X screen.
+         */
+        fun configureDisplayScale(percent: Int = DEFAULT_DISPLAY_SCALE_PERCENT) {
+            displayScalePercent = percent
             MainActivity.getPrefs().apply {
                 displayResolutionMode.put("scaled")
-                displayScale.put(DISPLAY_SCALE_PERCENT)
+                displayScale.put(percent)
                 displayStretch.put(true)
                 scaleTouchpad.put(true)
             }

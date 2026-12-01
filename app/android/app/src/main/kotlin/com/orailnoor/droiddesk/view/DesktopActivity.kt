@@ -41,6 +41,13 @@ import com.orailnoor.droiddesk.runtime.XfceMobileProfile
 import com.orailnoor.droiddesk.x11.X11ServiceClient
 import com.orailnoor.droiddesk.x11.X11InputController
 import com.orailnoor.droiddesk.runtime.AndroidAppSync
+import com.orailnoor.droiddesk.fold.FoldDisplayKind
+import com.orailnoor.droiddesk.fold.FoldDisplayProfile
+import com.orailnoor.droiddesk.fold.FoldPostureTracker
+import com.orailnoor.droiddesk.fold.FoldSystemTuning
+import com.termux.x11.input.TouchInputHandler
+import android.content.res.Configuration
+import android.graphics.Rect
 import java.io.File
 import java.io.BufferedReader
 import java.io.FileReader
@@ -73,6 +80,15 @@ class DesktopActivity : Activity() {
     private var loadingStatus: TextView? = null
     private var loadingEstimate: TextView? = null
     private var desktopRevealed = false
+    // ── Galaxy Z Fold7 ──
+    private var displayProfile: FoldDisplayProfile? = null
+    private var postureTracker: FoldPostureTracker? = null
+    private var tabletopHinge: Rect? = null
+    /** Last posture reported by WindowManager, kept until LorieView exists to apply it. */
+    private var postureHinge: Rect? = null
+    private var flexPanel: TextView? = null
+    private val profileHandler = Handler(Looper.getMainLooper())
+    private var pendingProfileApply: Runnable? = null
     private val loadingMessageHandler = Handler(Looper.getMainLooper())
     private var loadingMessageIndex = 0
     private var loadingStartedAt = 0L
@@ -224,6 +240,8 @@ class DesktopActivity : Activity() {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
+        FoldSystemTuning.preferHighRefreshRate(this)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             window.decorView.windowInsetsController?.apply {
@@ -248,7 +266,10 @@ class DesktopActivity : Activity() {
 
     private fun setupLorieView() {
         Log.i(TAG, "Setting up LorieView")
-        X11InputController.configureDisplayScale()
+        val profile = FoldDisplayProfile.current(this)
+        displayProfile = profile
+        X11InputController.configureDisplayScale(profile.scalePercent)
+        Log.i(TAG, "Fold display profile at start: $profile")
         TermuxMainActivity.getInstance().initLorieView(this)
         lorieView = TermuxMainActivity.getInstance().lorieView
 
@@ -276,6 +297,7 @@ class DesktopActivity : Activity() {
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                 Log.i(TAG, "LorieView surfaceChanged ${width}x${height}")
+                FoldSystemTuning.applySurfaceFrameRate(this@DesktopActivity, holder.surface)
                 synchronized(this@DesktopActivity) {
                     if (!connectionRequested) {
                         connectionRequested = true
@@ -323,6 +345,7 @@ class DesktopActivity : Activity() {
         }
         addDesktopControls()
         lorieView?.requestFocus()
+        postureHinge?.let { hinge -> placeholder.post { setTabletop(hinge) } }
         if (shouldStartSession) {
             startDesktopSessionIfRequested()
         } else {
@@ -404,7 +427,7 @@ class DesktopActivity : Activity() {
         }
 
         // Sit just above XFCE's bottom dock, which is scaled up with the X11 display.
-        val dockHeight = XfceMobileProfile.DOCK_SIZE_PX * X11InputController.DISPLAY_SCALE_PERCENT / 100
+        val dockHeight = dockHeightPx()
         val overlayParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -779,8 +802,144 @@ class DesktopActivity : Activity() {
                     collapsedControl?.visibility = View.VISIBLE
                     collapsedControl?.bringToFront()
                     lorieView?.requestFocus()
+                    FoldSystemTuning.maybeShowSurvivalHints(this)
                 }
                 ?.start()
+            displayProfile?.let { pushXsettings(it) }
+            if (sessionMode != "chroot") runGpuSelfTest()
+        }
+    }
+
+    // ── Galaxy Z Fold7: fold/unfold, DeX/monitor, Flex mode ──
+
+    private fun dockHeightPx(): Int =
+        XfceMobileProfile.DOCK_SIZE_PX * X11InputController.displayScalePercent / 100
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Fold/unfold and DeX windows arrive here (configChanges in the manifest), so the
+        // X server is resized in place instead of the activity being recreated.
+        val profile = FoldDisplayProfile.current(this, newConfig)
+        enableImmersiveMode()
+        if (profile == displayProfile) return
+        Log.i(TAG, "Fold display profile changed: $displayProfile -> $profile")
+        scheduleProfileApply(profile)
+    }
+
+    /** Debounced: unfolding fires several configuration changes within ~300 ms. */
+    private fun scheduleProfileApply(profile: FoldDisplayProfile) {
+        pendingProfileApply?.let(profileHandler::removeCallbacks)
+        pendingProfileApply = Runnable { applyDisplayProfile(profile) }.also {
+            profileHandler.postDelayed(it, 250)
+        }
+    }
+
+    private fun applyDisplayProfile(profile: FoldDisplayProfile) {
+        val previous = displayProfile
+        displayProfile = profile
+        X11InputController.configureDisplayScale(profile.scalePercent)
+        if (profile.kind != FoldDisplayKind.INNER && tabletopHinge != null) setTabletop(null)
+        lorieView?.triggerCallback()
+        if (profile.kind == FoldDisplayKind.INNER) postureHinge?.let { hinge -> placeholder.post { setTabletop(hinge) } }
+        val dock = dockHeightPx() + (8 * resources.displayMetrics.density).toInt()
+        listOf(controlOverlay, collapsedControl).forEach { view ->
+            (view?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+                params.bottomMargin = dock
+                view.layoutParams = params
+                view.post { keepOnScreen(view) }
+            }
+        }
+        if (desktopRevealed &&
+            (previous == null || previous.xftDpi != profile.xftDpi || previous.cursorSize != profile.cursorSize)
+        ) {
+            pushXsettings(profile)
+        }
+    }
+
+    private fun pushXsettings(profile: FoldDisplayProfile) {
+        Thread({
+            val ok = if (sessionMode == "chroot") {
+                chrootRuntime.applyXsettings(profile.xftDpi, profile.cursorSize)
+            } else {
+                linuxRuntime.applyXsettings(profile.xftDpi, profile.cursorSize)
+            }
+            Log.i(TAG, "xsettings dpi=${profile.xftDpi} cursor=${profile.cursorSize} applied=$ok")
+        }, "FoldXsettings").start()
+    }
+
+    private fun runGpuSelfTest() {
+        Thread({
+            // Give Xfce a moment to settle before opening a GL context.
+            Thread.sleep(4_000)
+            val renderer = runCatching { linuxRuntime.verifyGpuOrFallback() }.getOrNull() ?: return@Thread
+            val accelerated = !renderer.contains("llvmpipe", ignoreCase = true) && renderer != "none"
+            if (!accelerated) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "GPU acceleration failed on this Adreno; next start uses software rendering",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }, "FoldGpuSelfTest").start()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (postureTracker == null) {
+            postureTracker = FoldPostureTracker(this) { hinge ->
+                postureHinge = hinge
+                setTabletop(hinge)
+            }
+        }
+        postureTracker?.start()
+    }
+
+    override fun onStop() {
+        postureTracker?.stop()
+        super.onStop()
+    }
+
+    /**
+     * Flex mode: with the Fold half-open like a laptop, the desktop moves to the upper half and
+     * the lower half becomes a trackpad (three-finger tap still toggles the keyboard).
+     */
+    private fun setTabletop(hinge: Rect?) {
+        val view = lorieView ?: return
+        val usable = hinge != null && displayProfile?.kind == FoldDisplayKind.INNER && hinge.top > 0
+        tabletopHinge = if (usable) hinge else null
+        if (usable) {
+            val bottomInset = (placeholder.height - hinge!!.top).coerceAtLeast(0)
+            view.setContentInsets(0, 0, 0, bottomInset)
+            inputController?.overrideMode(TouchInputHandler.InputMode.TRACKPAD)
+            val panel = flexPanel ?: TextView(this).apply {
+                text = "Trackpad\n\nDrag to move · tap to click · two fingers to scroll\nThree-finger tap: keyboard"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Color.argb(150, 255, 255, 255))
+                setBackgroundColor(Color.rgb(14, 17, 24))
+                isClickable = false
+                isFocusable = false
+            }.also { flexPanel = it }
+            if (panel.parent == null) {
+                placeholder.addView(panel, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    (placeholder.height - hinge.bottom).coerceAtLeast(0),
+                    Gravity.BOTTOM,
+                ))
+            } else {
+                panel.layoutParams = (panel.layoutParams as FrameLayout.LayoutParams).apply {
+                    height = (placeholder.height - hinge.bottom).coerceAtLeast(0)
+                }
+            }
+            controlOverlay?.bringToFront()
+            collapsedControl?.bringToFront()
+            extraKeysBar?.bringToFront()
+        } else {
+            view.setContentInsets(0, 0, 0, 0)
+            inputController?.overrideMode(null)
+            flexPanel?.let { placeholder.removeView(it) }
         }
     }
 
@@ -830,6 +989,9 @@ class DesktopActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingProfileApply?.let(profileHandler::removeCallbacks)
+        postureTracker?.stop()
+        postureTracker = null
         collapsedFadeHandler.removeCallbacks(fadeCollapsedControl)
         clipboardSync?.stop()
         clipboardSync = null

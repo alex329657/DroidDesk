@@ -71,6 +71,24 @@ class ChrootRuntime(private val context: Context) {
         true
     }.getOrDefault(false)
 
+    /**
+     * Retunes font DPI and cursor size of the running Xfce session (Fold7 cover/inner/monitor).
+     * The chroot session bus address is published by the session script.
+     */
+    fun applyXsettings(dpi: Int, cursorSize: Int): Boolean = runCatching {
+        val script = """
+            addr=${'$'}(cat /tmp/droiddesk-dbus-address 2>/dev/null)
+            [ -n "${'$'}addr" ] || exit 1
+            export DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="${'$'}addr"
+            xfconf-query -c xsettings -p /Xft/DPI -s $dpi -n -t int || exit 1
+            xfconf-query -c xsettings -p /Gtk/CursorThemeSize -s $cursorSize -n -t int || true
+            printf 'Xft.dpi: %s\nXcursor.size: %s\n' $dpi $cursorSize | xrdb -merge 2>/dev/null || true
+            echo droiddesk-ok
+        """.trimIndent()
+        rootShell.exec("chroot ${rootfsDir.absolutePath} /bin/bash -c " + shellQuote(script))
+            .contains("droiddesk-ok")
+    }.getOrDefault(false)
+
     fun getOptionalAppsStatus(): Map<String, Boolean> = mapOf(
         "firefox" to File(rootfsDir, "usr/bin/firefox").exists(),
         "code_oss" to (File(rootfsDir, "usr/bin/code").exists() || File(rootfsDir, "usr/bin/code-oss").exists()),
@@ -476,6 +494,8 @@ XRES
             DE_BIN="$deBin"
             cat > /tmp/droiddesk-session.sh << SESSEOF
 #!/bin/bash
+# Publish the session bus so DroidDesk can retune xsettings on fold/unfold.
+echo "\${'$'}DBUS_SESSION_BUS_ADDRESS" > /tmp/droiddesk-dbus-address
 # Apply HiDPI xfconf settings after xfconfd has started
 (
     sleep 5

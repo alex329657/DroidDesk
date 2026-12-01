@@ -111,6 +111,53 @@ class LinuxRuntime(private val context: Context) {
     /** Qualcomm exposes the Adreno render device through KGSL on Android. */
     private fun hasAdrenoGpu(): Boolean = File("/dev/kgsl-3d0").exists()
 
+    /**
+     * Adreno family digit: 6, 7 or 8. Galaxy Z Fold7 (Snapdragon 8 Elite for Galaxy, SM8750)
+     * has an Adreno 830, whose Turnip support is gen8 and only stable in sysmem mode.
+     */
+    private fun adrenoGeneration(): Int? {
+        val model = runCatching { File("/sys/class/kgsl/kgsl-3d0/gpu_model").readText() }.getOrNull()
+        Regex("""Adreno\D*(\d)\d\d""", RegexOption.IGNORE_CASE).find(model.orEmpty())?.let {
+            return it.groupValues[1].toInt()
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            val soc = android.os.Build.SOC_MODEL.uppercase()
+            if (soc.startsWith("SM8750") || soc.startsWith("SM8850")) return 8
+        }
+        return null
+    }
+
+    /** Escape hatch (also written by the GPU self-test): `touch ~/.config/droiddesk/force-llvmpipe`. */
+    private val forceSoftwareMarker: File get() = File(homeDir, ".config/droiddesk/force-llvmpipe")
+
+    private fun turnipUsable(): Boolean =
+        hasAdrenoGpu() &&
+            File(prefixDir, "share/vulkan/icd.d/freedreno_icd.aarch64.json").exists() &&
+            !forceSoftwareMarker.exists()
+
+    /**
+     * Fold7 GPU self-test, run once the desktop is up. If Zink/Turnip cannot create a context on
+     * this Adreno (e.g. a Termux Mesa build without gen8 support), switch the next session to
+     * llvmpipe instead of leaving the user with a black or crashing desktop.
+     * Returns the renderer string, or null when glxinfo is not installed.
+     */
+    fun verifyGpuOrFallback(): String? {
+        if (!turnipUsable() || !File(binDir, "glxinfo").canExecute()) return null
+        val output = runQuickCommand("timeout 15 glxinfo -B 2>&1")
+        val renderer = Regex("OpenGL renderer string:\\s*(.+)").find(output)?.groupValues?.get(1)?.trim()
+        val accelerated = renderer != null &&
+            (renderer.contains("zink", ignoreCase = true) || renderer.contains("turnip", ignoreCase = true) ||
+                renderer.contains("adreno", ignoreCase = true))
+        if (!accelerated) {
+            Log.w(TAG, "GPU self-test failed (renderer=$renderer); next session uses llvmpipe")
+            forceSoftwareMarker.parentFile?.mkdirs()
+            forceSoftwareMarker.writeText("auto: renderer=${renderer ?: "none"}\n")
+        } else {
+            Log.i(TAG, "GPU self-test passed: $renderer")
+        }
+        return renderer ?: "none"
+    }
+
     // The non-root product ships one supported, touch-tuned desktop.
     // Ignore legacy callers that may still request an older DE option.
     private fun normalizedDesktop(@Suppress("UNUSED_PARAMETER") desktopEnv: String): String = "xfce4"
@@ -135,9 +182,8 @@ class LinuxRuntime(private val context: Context) {
     }
 
     fun getGraphicsMode(): String {
-        val freedrenoIcd = File(prefixDir, "share/vulkan/icd.d/freedreno_icd.aarch64.json")
-        return if (hasAdrenoGpu() && freedrenoIcd.exists()) {
-            "Turnip + Zink"
+        return if (turnipUsable()) {
+            if (adrenoGeneration() == 8) "Turnip (sysmem) + Zink" else "Turnip + Zink"
         } else {
             "Software (llvmpipe)"
         }
@@ -1113,10 +1159,15 @@ class LinuxRuntime(private val context: Context) {
         // GPU uses llvmpipe and must not inherit a vendor Vulkan selection.
         env["LIBGL_DRIVERS_PATH"] = "${prefixDir.absolutePath}/lib/dri"
         val freedrenoIcd = File(prefixDir, "share/vulkan/icd.d/freedreno_icd.aarch64.json")
-        if (hasAdrenoGpu() && freedrenoIcd.exists()) {
+        if (turnipUsable()) {
             env["VK_ICD_FILENAMES"] = freedrenoIcd.absolutePath
             env["MESA_LOADER_DRIVER_OVERRIDE"] = "zink"
             env["GALLIUM_DRIVER"] = "zink"
+            if (adrenoGeneration() == 8) {
+                // Adreno 8xx (Fold7: A830): GMEM rendering page-faults / hangs on current
+                // Turnip gen8 builds; system-memory rendering is the stable path.
+                env["TU_DEBUG"] = "sysmem"
+            }
         } else {
             env["LIBGL_ALWAYS_SOFTWARE"] = "true"
             // Mesa exposes llvmpipe through swrast_dri.so. "llvmpipe" is the
@@ -1176,6 +1227,13 @@ class LinuxRuntime(private val context: Context) {
                 if (!installPackageGroup("pkg install -y mesa-vulkan-icd-freedreno")) {
                     Log.e(TAG, "Adreno Turnip/Freedreno installation failed")
                     return false
+                }
+            }
+            if (adrenoGeneration() == 8 && !isDpkgPackageInstalled("mesa-demos")) {
+                // glxinfo powers the post-start GPU self-test (verifyGpuOrFallback).
+                onProgress?.invoke(progress, "Installing GPU self-test tools...")
+                if (!installPackageGroup("pkg install -y mesa-demos")) {
+                    Log.w(TAG, "mesa-demos unavailable; Adreno 8xx self-test disabled")
                 }
             }
             Log.i(TAG, "Graphics mode: Mesa Zink with Turnip/Freedreno")
@@ -1894,6 +1952,17 @@ class LinuxRuntime(private val context: Context) {
         executeCommand(
             "update-desktop-database ${prefixDir.absolutePath}/share/applications >/dev/null 2>&1 || true",
         )
+    }
+
+    /** Retunes font DPI and cursor size of the running Xfce session (Fold7 cover/inner/monitor). */
+    fun applyXsettings(dpi: Int, cursorSize: Int): Boolean {
+        if (!File(binDir, "xfconf-query").canExecute()) return false
+        return runQuickCommand(
+            "xfconf-query -c xsettings -p /Xft/DPI -s $dpi -n -t int && " +
+                "(xfconf-query -c xsettings -p /Gtk/CursorThemeSize -s $cursorSize -n -t int || true) && " +
+                "(printf 'Xft.dpi: %s\\nXcursor.size: %s\\n' $dpi $cursorSize | xrdb -merge 2>/dev/null || true) && " +
+                "echo droiddesk-ok",
+        ).contains("droiddesk-ok")
     }
 
     fun readLinuxClipboard(): String? = runCatching {

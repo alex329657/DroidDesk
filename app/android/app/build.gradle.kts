@@ -96,3 +96,9 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Galaxy Z Fold7: hinge posture (Flex mode) through Jetpack WindowManager.
+    implementation("androidx.window:window:1.3.0")
+    implementation("androidx.window:window-java:1.3.0")
+}

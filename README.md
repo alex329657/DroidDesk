@@ -1,5 +1,8 @@
 # DroidDesk
 
+> **Galaxy Z Fold7 build** — this branch adds fold/unfold-aware scaling, Flex mode, 120 Hz,
+> Adreno 830 tuning and DeX support. See [FOLD7.md](FOLD7.md).
+
 Run a full Linux desktop on any Android phone. Not a terminal. Not an emulator. A complete desktop environment with direct kernel access -- VS Code, Blender, Metasploit, local AI, all of it.
 
 Connect your phone to a monitor and it becomes a Linux PC. Unplug it and your entire setup comes with you.
