@@ -13,7 +13,7 @@ other phones; the Fold-specific parts simply stay inactive there.
 | Flex mode | — | Half-open like a laptop: desktop moves to the top half, bottom half becomes a trackpad |
 | Refresh rate | One UI usually keeps the SurfaceView at 60 Hz | Requests the panel's fastest mode (120 Hz) and tags the X11 surface with it |
 | Adreno 830 | Generic Turnip + Zink | `TU_DEBUG=sysmem` on Adreno 8xx (GMEM hangs/glitches on gen8 Turnip), GPU self-test after start, automatic fallback to llvmpipe if Zink cannot get a context |
-| DeX / USB-C monitor | Works, phone scale | Detected as an external profile; Samsung keep-alive metadata so the session survives moving between displays |
+| DeX / USB-C monitor | Works, phone scale | Detected as an external profile (100 %, 96 DPI); the activity handles display moves in place instead of being recreated |
 | Session survival | README note | One-time in-app checklist: child-process restrictions, battery "Unrestricted", "Apps on cover screen → Always" |
 | Updates | upstream releases | Follows this fork's releases (`--dart-define=DROIDDESK_REPO`) |
 

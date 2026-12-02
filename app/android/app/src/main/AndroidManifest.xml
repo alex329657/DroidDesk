@@ -36,11 +36,6 @@
         android:enableOnBackInvokedCallback="true"
         android:resizeableActivity="true">
 
-        <!-- Galaxy Z Fold7 / Samsung DeX: keep the X server and Linux session alive when the
-             app moves between the cover screen, the main screen and a DeX monitor. -->
-        <meta-data android:name="com.samsung.android.keepalive.density" android:value="true" />
-        <meta-data android:name="com.samsung.android.multidisplay.keep_process_alive" android:value="true" />
-
         <!-- Main Flutter Activity -->
         <activity
             android:name=".MainActivity"
