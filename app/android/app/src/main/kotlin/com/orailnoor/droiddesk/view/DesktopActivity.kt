@@ -84,6 +84,9 @@ class DesktopActivity : Activity() {
     private var displayProfile: FoldDisplayProfile? = null
     private var postureTracker: FoldPostureTracker? = null
     private var tabletopHinge: Rect? = null
+    /** Bottom insets (px) reserved by Flex mode's trackpad and by the soft keyboard + extra keys. */
+    private var flexBottomInset = 0
+    private var keyboardBottomInset = 0
     /** Last posture reported by WindowManager, kept until LorieView exists to apply it. */
     private var postureHinge: Rect? = null
     private var flexPanel: TextView? = null
@@ -513,10 +516,29 @@ class DesktopActivity : Activity() {
             bar.visibility = View.VISIBLE
             bar.requestLayout()
             bar.bringToFront()
-        } else if (bar.visibility == View.VISIBLE) {
-            bar.releaseAll()
-            bar.visibility = View.GONE
+            // The window is edge-to-edge, so adjustResize does not shrink it: shrink the X
+            // screen instead, so a maximized terminal keeps its prompt above the keyboard.
+            bar.post {
+                if (bar.visibility != View.VISIBLE) return@post
+                val barHeight = bar.height.takeIf { it > 0 } ?: (48 * resources.displayMetrics.density).toInt()
+                keyboardBottomInset = imeBottom + barHeight
+                applyContentInsets()
+            }
+        } else {
+            if (bar.visibility == View.VISIBLE) {
+                bar.releaseAll()
+                bar.visibility = View.GONE
+            }
+            if (keyboardBottomInset != 0) {
+                keyboardBottomInset = 0
+                applyContentInsets()
+            }
         }
+    }
+
+    /** The X screen ends above whichever is taller: the Flex trackpad or the keyboard. */
+    private fun applyContentInsets() {
+        lorieView?.setContentInsets(0, 0, 0, maxOf(flexBottomInset, keyboardBottomInset))
     }
 
     private fun dragListener(target: View, onTap: (() -> Unit)? = null): View.OnTouchListener {
@@ -934,7 +956,8 @@ class DesktopActivity : Activity() {
         tabletopHinge = if (usable) hinge else null
         if (usable) {
             val bottomInset = (placeholder.height - hinge!!.top).coerceAtLeast(0)
-            view.setContentInsets(0, 0, 0, bottomInset)
+            flexBottomInset = bottomInset
+            applyContentInsets()
             inputController?.overrideMode(TouchInputHandler.InputMode.TRACKPAD)
             val panel = flexPanel ?: TextView(this).apply {
                 text = "Trackpad\n\nDrag to move · tap to click · two fingers to scroll\nThree-finger tap: keyboard"
@@ -960,7 +983,8 @@ class DesktopActivity : Activity() {
             collapsedControl?.bringToFront()
             extraKeysBar?.bringToFront()
         } else {
-            view.setContentInsets(0, 0, 0, 0)
+            flexBottomInset = 0
+            applyContentInsets()
             inputController?.overrideMode(null)
             flexPanel?.let { placeholder.removeView(it) }
         }
