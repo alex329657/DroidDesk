@@ -11,7 +11,7 @@ other phones; the Fold-specific parts simply stay inactive there.
 | Fold / unfold | X screen keeps one fixed 150 % scale | Per-panel profile, applied live without restarting the session: cover 150 %, main screen 125 % (more desktop, same physical widget size), monitor/DeX 100 % |
 | Fonts & cursor | Xft DPI 140, cursor 32 everywhere | DPI/cursor pushed to XFCE on every profile change (96 DPI / 24 px on a monitor) |
 | Flex mode | — | Half-open like a laptop: desktop moves to the top half, bottom half becomes a trackpad |
-| Refresh rate | One UI usually keeps the SurfaceView at 60 Hz | Requests the panel's fastest mode (120 Hz) and tags the X11 surface with it |
+| Refresh rate | One UI usually keeps the SurfaceView at 60 Hz | Tags the X11 surface with the panel's maximum rate (120 Hz while it draws; the LTPO panel still idles down on a static desktop). `force_max_refresh` pins the fastest display mode permanently |
 | Adreno 830 | Generic Turnip + Zink | `TU_DEBUG=sysmem` on Adreno 8xx (GMEM hangs/glitches on gen8 Turnip), GPU self-test after start, automatic fallback to llvmpipe if Zink cannot get a context |
 | DeX / USB-C monitor | Works, phone scale | Detected as an external profile (100 %, 96 DPI); the activity handles display moves in place instead of being recreated |
 | Session survival | README note | One-time in-app checklist: child-process restrictions, battery "Unrestricted", "Apps on cover screen → Always" |
@@ -45,6 +45,8 @@ The app shows this checklist on first start until it is done or dismissed.
 
 - Profiles are stored in the `fold7_display` shared preferences (`cover_scale`, `inner_dpi`,
   `external_cursor`, …). `FoldDisplayProfile.save()` is the hook for a future settings screen.
+  The same file holds `high_refresh` (default on: 120 Hz vote for the X11 surface) and
+  `force_max_refresh` (default off: pin the display mode at 120 Hz, costs battery when idle).
 - If the GPU self-test switched you to software rendering it writes
   `~/.config/droiddesk/force-llvmpipe`. After a Mesa update (`pkg upgrade`), delete that file
   and restart the desktop to try Turnip again. You can also create it yourself to force

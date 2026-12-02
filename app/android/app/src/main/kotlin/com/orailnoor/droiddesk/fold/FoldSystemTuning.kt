@@ -16,21 +16,30 @@ object FoldSystemTuning {
     private const val TAG = "FoldSystemTuning"
     private const val PREFS = "fold7_display"
     private const val KEY_HIGH_REFRESH = "high_refresh"
+    private const val KEY_FORCE_MAX_REFRESH = "force_max_refresh"
     private const val KEY_HINTS_DISMISSED = "survival_hints_dismissed_v1"
 
     fun isHighRefreshEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_HIGH_REFRESH, true)
+
+    /**
+     * Pins the display mode to its fastest rate even while the desktop is idle. Off by default:
+     * the Fold7's LTPO panels drop to 1-10 Hz on a static screen, which a pinned mode prevents.
+     */
+    fun isForceMaxRefreshEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FORCE_MAX_REFRESH, false)
 
     @Suppress("DEPRECATION")
     private fun displayOf(activity: Activity): Display? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else activity.windowManager.defaultDisplay
 
     /**
-     * Ask for the panel's fastest mode at the current resolution. One UI otherwise keeps a
-     * SurfaceView-only window at 60 Hz, and Termux:X11 then reports 60 Hz to the X server.
+     * Opt-in ([isForceMaxRefreshEnabled]): pin the panel's fastest mode at the current resolution.
+     * By default only [applySurfaceFrameRate] votes for 120 Hz, which SurfaceFlinger honours while
+     * the X11 surface posts frames and releases when the desktop is idle.
      */
     fun preferHighRefreshRate(activity: Activity) {
-        if (!isHighRefreshEnabled(activity)) return
+        if (!isHighRefreshEnabled(activity) || !isForceMaxRefreshEnabled(activity)) return
         val display = displayOf(activity) ?: return
         val current = display.mode
         val best = display.supportedModes
