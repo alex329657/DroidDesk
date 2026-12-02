@@ -61,3 +61,28 @@ The app shows this checklist on first start until it is done or dismissed.
   it yet. The fallback keeps the desktop usable either way.
 - Chroot (rooted) mode gets the display-profile and Flex-mode features; the GPU changes apply
   to the default non-root runtime.
+
+## Issues found on a real Fold7 and how they were fixed
+
+Tested on SM-F966B (12/512 GB), Android 17, One UI 9, non-root runtime.
+
+| Problem | Cause | Fix |
+|---|---|---|
+| **Black desktop after coming back** from the app store, the Android home screen or Flex mode. X kept rendering (buffers of the right size), the screen stayed black. | Back finished `DesktopActivity`. Reopening created a new instance that re-attached the singleton `LorieView` to the *live* X11 connection ("reused live X11 service"); that path never shows frames (native `libXlorie`, no source). A fresh connection and a surface change inside one activity both work. | Back now brings `MainActivity` to the front and keeps the desktop alive under it; every desktop launch uses `FLAG_ACTIVITY_REORDER_TO_FRONT` when one is open (`MainActivity.desktopIntent()`). The reuse path is still there if Android itself destroys the activity. |
+| **`apt` breaks after an update**: `unable to execute installed coreutils package post-installation script … No such file or directory`, then every `apt install` fails. | Termux maintainer scripts start with `#!/data/data/com.termux/files/usr/bin/sh`. `droiddesk-relocate-shebangs` rewrites them after each dpkg run, but `patchShebangs(force = true)` (run after every in-app upgrade) also rewrote the prefix *inside the relocator*, so `old_prefix` became the new prefix and the relocator did nothing. | The relocator keeps the Termux prefix as split literals (`"/data/data/com.termux""/files/usr"`), and `patchShebangs` skips it. The script is rewritten on every session start, so existing installs heal by themselves. Manual repair: `droiddesk-relocate-shebangs --all && dpkg --configure -a`. |
+| **Soft keyboard covers the terminal prompt.** | The desktop window is edge-to-edge, so `adjustResize` never shrinks it. | The keyboard + extra-keys height is reserved as a bottom content inset of the X screen (the same mechanism as Flex mode; the larger inset wins). A maximized window keeps its last line above the keyboard. |
+| Cursor hard to find on both panels (thin I-beam over a dark terminal). | 32 px cursor, no cursor theme set. | 48 px on cover/inner, themed cursor (Adwaita, breeze, DMZ) via xsettings and `Xcursor.theme`. |
+| Survival checklist kept asking for "Disable child process restrictions" after it was enabled. | Android 14+ stores the flag as `persist.sys.fflag.override.settings_enable_monitor_phantom_procs`, not in `Settings.Global`. | The check reads `Settings.Global` first, then the system property. |
+| GPU self-test dropped to llvmpipe on a slow start. | `glxinfo` timeouts or "unable to open display" counted as a GPU failure. | Three attempts 5 s apart; timeouts and display errors are "inconclusive" and never trigger the fallback. |
+
+Notes for users:
+
+- The in-app store hides updates of core packages on purpose (`apt`, `bash`, `coreutils`,
+  `dpkg`, `termux-am`, parts of XFCE — `isProtectedPackage()`), so it can say "up to date" while
+  `apt list --upgradable` shows them. Update those from the terminal with `apt upgrade`.
+- When `apt` asks about `bash.bashrc` or `profile`, answer **N** (keep the current file). The
+  package versions point at `/data/data/com.termux/...` and break `profile.d` and
+  command-not-found. If you already took them:
+  `sed -i "s|/data/data/com.termux/files/usr|$PREFIX|g" $PREFIX/etc/profile $PREFIX/etc/bash.bashrc`.
+- Known upstream noise, not fixed here: `termux-battery-status` is polled every 5 s through a
+  missing `com.termux` path, and the renderer logs a line per frame on a size mismatch.
