@@ -1993,12 +1993,9 @@ class LinuxRuntime(private val context: Context) {
     /** Retunes font DPI and cursor size of the running Xfce session (Fold7 cover/inner/monitor). */
     fun applyXsettings(dpi: Int, cursorSize: Int): Boolean {
         if (!File(binDir, "xfconf-query").canExecute()) return false
-        return runQuickCommand(
-            "xfconf-query -c xsettings -p /Xft/DPI -s $dpi -n -t int && " +
-                "(xfconf-query -c xsettings -p /Gtk/CursorThemeSize -s $cursorSize -n -t int || true) && " +
-                "(printf 'Xft.dpi: %s\\nXcursor.size: %s\\n' $dpi $cursorSize | xrdb -merge 2>/dev/null || true) && " +
-                "echo droiddesk-ok",
-        ).contains("droiddesk-ok")
+        val output = runQuickCommand(xsettingsScript(dpi, cursorSize, "${prefixDir.absolutePath}/share/icons"))
+        Log.i(TAG, "xsettings: ${output.lineSequence().lastOrNull { it.startsWith("droiddesk-ok") } ?: "failed"}")
+        return output.contains("droiddesk-ok")
     }
 
     fun readLinuxClipboard(): String? = runCatching {
@@ -2429,3 +2426,25 @@ class LinuxRuntime(private val context: Context) {
         }
     }
 }
+
+/**
+ * Without an explicit cursor theme X falls back to the core cursor font, whose glyphs
+ * ignore Xcursor.size and stay tiny on a 368 ppi panel. Pick the first scalable theme.
+ */
+internal fun xsettingsScript(dpi: Int, cursorSize: Int, iconsDir: String): String = """
+    xfconf-query -c xsettings -p /Xft/DPI -s $dpi -n -t int || exit 1
+    xfconf-query -c xsettings -p /Gtk/CursorThemeSize -s $cursorSize -n -t int || true
+    t=""
+    for d in Adwaita breeze_cursors DMZ-White DMZ-Black; do
+        if [ -d "$iconsDir/${'$'}d/cursors" ]; then t=${'$'}d; break; fi
+    done
+    res="Xft.dpi: $dpi\nXcursor.size: $cursorSize\n"
+    if [ -n "${'$'}t" ]; then
+        xfconf-query -c xsettings -p /Gtk/CursorThemeName -s "${'$'}t" -n -t string || true
+        res="${'$'}{res}Xcursor.theme: ${'$'}t\n"
+    fi
+    printf "${'$'}res" | xrdb -merge 2>/dev/null || true
+    # The root window keeps the core-font cursor until it is set explicitly.
+    command -v xsetroot >/dev/null && xsetroot -cursor_name left_ptr 2>/dev/null || true
+    echo "droiddesk-ok cursor_theme=${'$'}{t:-none} size=$cursorSize dpi=$dpi"
+""".trimIndent()

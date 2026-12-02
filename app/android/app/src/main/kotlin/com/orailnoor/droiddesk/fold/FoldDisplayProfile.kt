@@ -32,8 +32,9 @@ data class FoldDisplayProfile(
         private const val INNER_MIN_SMALLEST_WIDTH_DP = 560
 
         private val DEFAULTS = mapOf(
-            FoldDisplayKind.COVER to FoldDisplayProfile(FoldDisplayKind.COVER, 150, 140, 32),
-            FoldDisplayKind.INNER to FoldDisplayProfile(FoldDisplayKind.INNER, 125, 140, 32),
+            // Cursor 48: at 32 the I-beam over a dark terminal was hard to find on both panels.
+            FoldDisplayKind.COVER to FoldDisplayProfile(FoldDisplayKind.COVER, 150, 140, 48),
+            FoldDisplayKind.INNER to FoldDisplayProfile(FoldDisplayKind.INNER, 125, 140, 48),
             FoldDisplayKind.EXTERNAL to FoldDisplayProfile(FoldDisplayKind.EXTERNAL, 100, 96, 24),
         )
 

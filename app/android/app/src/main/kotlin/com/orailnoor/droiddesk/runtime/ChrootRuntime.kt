@@ -80,11 +80,7 @@ class ChrootRuntime(private val context: Context) {
             addr=${'$'}(cat /tmp/droiddesk-dbus-address 2>/dev/null)
             [ -n "${'$'}addr" ] || exit 1
             export DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="${'$'}addr"
-            xfconf-query -c xsettings -p /Xft/DPI -s $dpi -n -t int || exit 1
-            xfconf-query -c xsettings -p /Gtk/CursorThemeSize -s $cursorSize -n -t int || true
-            printf 'Xft.dpi: %s\nXcursor.size: %s\n' $dpi $cursorSize | xrdb -merge 2>/dev/null || true
-            echo droiddesk-ok
-        """.trimIndent()
+        """.trimIndent() + "\n" + xsettingsScript(dpi, cursorSize, "/usr/share/icons")
         rootShell.exec("chroot ${rootfsDir.absolutePath} /bin/bash -c " + shellQuote(script))
             .contains("droiddesk-ok")
     }.getOrDefault(false)
