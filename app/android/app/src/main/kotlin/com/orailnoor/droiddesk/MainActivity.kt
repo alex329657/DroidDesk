@@ -99,12 +99,12 @@ class MainActivity : FlutterActivity() {
         val autoStart = prefs.getBoolean("flutter.autoStartDesktop", false)
         if (autoStart && chrootRuntime.hasRoot() && chrootRuntime.isRootfsReady()) {
             startForegroundService()
-            val desktopIntent = Intent(this, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+            val autoStartIntent = desktopIntent().apply {
                 putExtra("startSession", !chrootRuntime.isRunning())
                 putExtra("mode", "chroot")
                 putExtra("de", "xfce4")
             }
-            startActivity(desktopIntent)
+            startActivity(autoStartIntent)
         }
     }
 
@@ -185,7 +185,7 @@ class MainActivity : FlutterActivity() {
             startForegroundService()
             val sessionRunning = if (rooted) chrootRuntime.isRunning() else linuxRuntime.isRunning()
             runOnUiThread {
-                startActivity(Intent(this, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+                startActivity(desktopIntent().apply {
                     putExtra("startSession", !sessionRunning)
                     putExtra("mode", if (rooted) "chroot" else "termux")
                     putExtra("de", desktopEnv)
@@ -257,7 +257,7 @@ class MainActivity : FlutterActivity() {
 
                 Log.i(TAG, "Auto-setup: launching desktop...")
                 runOnUiThread {
-                    val intent = Intent(this@MainActivity, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+                    val intent = desktopIntent().apply {
                         putExtra("startSession", !chrootRuntime.isRunning())
                         putExtra("mode", "chroot")
                         putExtra("de", "xfce4")
@@ -762,7 +762,7 @@ class MainActivity : FlutterActivity() {
                                 return@thread
                             }
                             runOnUiThread {
-                                val intent = Intent(this@MainActivity, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+                                val intent = desktopIntent().apply {
                                     putExtra("startSession", !chrootRuntime.isRunning())
                                     putExtra("mode", "chroot")
                                     putExtra("de", desktopEnv)
@@ -791,7 +791,7 @@ class MainActivity : FlutterActivity() {
                                 return@installThread
                             }
                             runOnUiThread {
-                                val intent = Intent(this@MainActivity, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+                                val intent = desktopIntent().apply {
                                     putExtra("startSession", !linuxRuntime.isRunning())
                                     putExtra("mode", "termux")
                                     putExtra("de", desktopEnv)
@@ -808,7 +808,7 @@ class MainActivity : FlutterActivity() {
                     // Flutter's "running" state can be stale (e.g. after Stop from the notification).
                     val running = if (rooted) chrootRuntime.isRunning() else linuxRuntime.isRunning()
                     if (!running) startForegroundService()
-                    val intent = Intent(this@MainActivity, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+                    val intent = desktopIntent().apply {
                         putExtra("startSession", !running)
                         putExtra("mode", if (rooted) "chroot" else "termux")
                         putExtra("de", if (rooted) "xfce4" else linuxRuntime.getInstalledDE())
@@ -964,10 +964,20 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Intent for the desktop screen. A live DesktopActivity is brought back instead of replaced:
+     * a new instance has to re-attach the shared LorieView to the running X server, and that
+     * reuse path leaves the screen black (seen on the Fold7 after visiting the app store).
+     */
+    private fun desktopIntent(): Intent =
+        Intent(this, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+            if (com.orailnoor.droiddesk.view.DesktopActivity.isOpen()) addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+
     private fun openDesktop(startSession: Boolean) {
         val rooted = chrootRuntime.hasRoot()
         startForegroundService()
-        startActivity(Intent(this, com.orailnoor.droiddesk.view.DesktopActivity::class.java).apply {
+        startActivity(desktopIntent().apply {
             putExtra("startSession", startSession)
             putExtra("mode", if (rooted) "chroot" else "termux")
             putExtra("de", if (rooted) "xfce4" else linuxRuntime.getInstalledDE())

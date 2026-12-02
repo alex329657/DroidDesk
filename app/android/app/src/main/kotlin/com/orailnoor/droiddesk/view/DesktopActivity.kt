@@ -167,6 +167,28 @@ class DesktopActivity : Activity() {
         enableImmersiveMode()
 
         Log.i(TAG, "DesktopActivity created mode=$sessionMode startSession=$shouldStartSession")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            ) { showLauncherKeepingDesktop() }
+        }
+    }
+
+    @Deprecated("Pre-Android 13 back handling; API 33+ uses the OnBackInvokedCallback above.")
+    override fun onBackPressed() {
+        showLauncherKeepingDesktop()
+    }
+
+    /**
+     * Back used to finish this activity. Reopening the desktop then created a new instance that
+     * reused the live X11 connection and stayed black. Keep this one alive under the launcher;
+     * MainActivity brings it back with FLAG_ACTIVITY_REORDER_TO_FRONT.
+     */
+    private fun showLauncherKeepingDesktop() {
+        startActivity(
+            Intent(this, com.orailnoor.droiddesk.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+        )
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
