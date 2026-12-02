@@ -535,9 +535,11 @@ class LinuxRuntime(private val context: Context) {
             relocateShebangs.writeText(
                 """
                 #!/system/bin/sh
-                old_prefix="/data/data/com.termux/files/usr"
+                # Split literals: patchShebangs() rewrites every whole Termux prefix it finds
+                # in bin/, which used to turn this line into new_prefix and make the script a no-op.
+                old_prefix="/data/data/com.termux""/files/usr"
                 new_prefix="${prefixDir.absolutePath}"
-                old_home="/data/data/com.termux/files/home"
+                old_home="/data/data/com.termux""/files/home"
                 new_home="${homeDir.absolutePath}"
                 # "--all" rescans everything once (repairs older installs);
                 # otherwise only files changed since the dpkg run began.
@@ -764,6 +766,8 @@ class LinuxRuntime(private val context: Context) {
             if (!dir.exists()) continue
 
             dir.walkTopDown().forEach { file ->
+                // The relocator holds the Termux prefix on purpose; rewriting it disables it.
+                if (file.name == "droiddesk-relocate-shebangs") return@forEach
                 if (file.isFile && file.canRead()) {
                     try {
                         val bytes = file.inputStream().use {
