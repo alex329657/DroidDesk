@@ -55,6 +55,8 @@ The app shows this checklist on first start until it is done or dismissed.
 - Adreno 8xx runs Turnip with `TU_DEBUG=sysmem` (stable, slower). To try the faster GMEM path
   on a newer Mesa: `touch ~/.config/droiddesk/turnip-gmem` and restart the desktop; delete the
   file if the desktop hangs or shows artefacts.
+- Software rendering (llvmpipe) uses all cores but two (`LP_NUM_THREADS`, 6 on the Fold7) so
+  Android stays responsive and the phone throttles later.
 - Turnip gen8 support for Adreno 830 is still young; the packaged Termux Mesa may not include
   it yet. The fallback keeps the desktop usable either way.
 - Chroot (rooted) mode gets the display-profile and Flex-mode features; the GPU changes apply

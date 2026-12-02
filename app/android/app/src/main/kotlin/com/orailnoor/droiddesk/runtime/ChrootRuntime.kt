@@ -149,6 +149,8 @@ class ChrootRuntime(private val context: Context) {
                 export LIBGL_ALWAYS_SOFTWARE=true
                 export GALLIUM_DRIVER=llvmpipe
                 export MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+                # Leave two cores to Android and the X server (less stutter and throttling)
+                export LP_NUM_THREADS=$(( $(nproc) > 3 ? $(nproc) - 2 : $(nproc) ))
 
                 # Disable accessibility bus spam
                 export NO_AT_BRIDGE=1

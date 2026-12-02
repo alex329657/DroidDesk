@@ -1206,6 +1206,10 @@ class LinuxRuntime(private val context: Context) {
             // Gallium driver name, not a DRI loader module name.
             env["MESA_LOADER_DRIVER_OVERRIDE"] = "swrast"
             env["GALLIUM_DRIVER"] = "llvmpipe"
+            // Leave two cores to Android and Termux:X11: llvmpipe on every core (8 on the
+            // Fold7's Snapdragon 8 Elite) makes the UI stutter and the phone throttle sooner.
+            val cores = Runtime.getRuntime().availableProcessors()
+            env["LP_NUM_THREADS"] = (if (cores > 3) cores - 2 else cores).toString()
         }
 
         env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=${tmpDir.absolutePath}/dbus-session"
