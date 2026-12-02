@@ -871,9 +871,10 @@ class DesktopActivity : Activity() {
         Thread({
             // Give Xfce a moment to settle before opening a GL context.
             Thread.sleep(4_000)
-            val renderer = runCatching { linuxRuntime.verifyGpuOrFallback() }.getOrNull() ?: return@Thread
-            val accelerated = !renderer.contains("llvmpipe", ignoreCase = true) && renderer != "none"
-            if (!accelerated) {
+            val result = runCatching { linuxRuntime.verifyGpuOrFallback() }
+                .onFailure { Log.w(TAG, "GPU self-test crashed", it) }
+                .getOrNull()
+            if (result == LinuxRuntime.GpuSelfTest.FELL_BACK) {
                 runOnUiThread {
                     Toast.makeText(
                         this,

@@ -135,27 +135,51 @@ class LinuxRuntime(private val context: Context) {
             File(prefixDir, "share/vulkan/icd.d/freedreno_icd.aarch64.json").exists() &&
             !forceSoftwareMarker.exists()
 
+    enum class GpuSelfTest { SKIPPED, PASSED, INCONCLUSIVE, FELL_BACK }
+
     /**
      * Fold7 GPU self-test, run once the desktop is up. If Zink/Turnip cannot create a context on
      * this Adreno (e.g. a Termux Mesa build without gen8 support), switch the next session to
      * llvmpipe instead of leaving the user with a black or crashing desktop.
-     * Returns the renderer string, or null when glxinfo is not installed.
+     *
+     * Up to [attempts] probes: any accelerated renderer passes. A timeout or "cannot open display"
+     * while the session is still settling is inconclusive and never forces llvmpipe on its own;
+     * only a software renderer or a crashing glxinfo counts as a real failure.
      */
-    fun verifyGpuOrFallback(): String? {
-        if (!turnipUsable() || !File(binDir, "glxinfo").canExecute()) return null
-        val output = runQuickCommand("timeout 15 glxinfo -B 2>&1")
-        val renderer = Regex("OpenGL renderer string:\\s*(.+)").find(output)?.groupValues?.get(1)?.trim()
-        val accelerated = renderer != null &&
-            (renderer.contains("zink", ignoreCase = true) || renderer.contains("turnip", ignoreCase = true) ||
-                renderer.contains("adreno", ignoreCase = true))
-        if (!accelerated) {
-            Log.w(TAG, "GPU self-test failed (renderer=$renderer); next session uses llvmpipe")
-            forceSoftwareMarker.parentFile?.mkdirs()
-            forceSoftwareMarker.writeText("auto: renderer=${renderer ?: "none"}\n")
-        } else {
-            Log.i(TAG, "GPU self-test passed: $renderer")
+    fun verifyGpuOrFallback(attempts: Int = 3, retryDelayMs: Long = 5_000): GpuSelfTest {
+        if (!turnipUsable() || !File(binDir, "glxinfo").canExecute()) return GpuSelfTest.SKIPPED
+        var failure: String? = null
+        repeat(attempts) { attempt ->
+            if (attempt > 0) Thread.sleep(retryDelayMs)
+            // Always exit 0 so runQuickCommand keeps the output; the real status is in the marker line.
+            val output = runQuickCommand("timeout 15 glxinfo -B 2>&1; echo \"droiddesk-exit=\$?\"")
+            val exit = Regex("droiddesk-exit=(\\d+)").find(output)?.groupValues?.get(1)?.toIntOrNull()
+            val renderer = Regex("OpenGL renderer string:\\s*(.+)").find(output)?.groupValues?.get(1)?.trim()
+            val accelerated = renderer != null &&
+                (renderer.contains("zink", ignoreCase = true) || renderer.contains("turnip", ignoreCase = true) ||
+                    renderer.contains("adreno", ignoreCase = true))
+            when {
+                accelerated -> {
+                    Log.i(TAG, "GPU self-test passed (attempt ${attempt + 1}): $renderer")
+                    return GpuSelfTest.PASSED
+                }
+                renderer != null ->
+                    failure = "renderer=$renderer"
+                exit == null || exit == 124 || exit == 137 ||
+                    output.contains("unable to open display", ignoreCase = true) ->
+                    Log.w(TAG, "GPU self-test attempt ${attempt + 1} inconclusive (exit=$exit)")
+                else ->
+                    failure = "glxinfo exit=$exit: ${output.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(200)}"
+            }
         }
-        return renderer ?: "none"
+        val reason = failure ?: run {
+            Log.w(TAG, "GPU self-test inconclusive after $attempts attempts; keeping Turnip")
+            return GpuSelfTest.INCONCLUSIVE
+        }
+        Log.w(TAG, "GPU self-test failed ($reason); next session uses llvmpipe")
+        forceSoftwareMarker.parentFile?.mkdirs()
+        forceSoftwareMarker.writeText("auto: $reason\n")
+        return GpuSelfTest.FELL_BACK
     }
 
     // The non-root product ships one supported, touch-tuned desktop.
