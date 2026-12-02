@@ -130,6 +130,14 @@ class LinuxRuntime(private val context: Context) {
     /** Escape hatch (also written by the GPU self-test): `touch ~/.config/droiddesk/force-llvmpipe`. */
     private val forceSoftwareMarker: File get() = File(homeDir, ".config/droiddesk/force-llvmpipe")
 
+    /**
+     * Opt back into Turnip's GMEM (tiled) rendering on Adreno 8xx once a Mesa build handles it:
+     * `touch ~/.config/droiddesk/turnip-gmem` and restart the desktop. Faster, but may hang.
+     */
+    private val turnipGmemMarker: File get() = File(homeDir, ".config/droiddesk/turnip-gmem")
+
+    private fun useTurnipSysmem(): Boolean = adrenoGeneration() == 8 && !turnipGmemMarker.exists()
+
     private fun turnipUsable(): Boolean =
         hasAdrenoGpu() &&
             File(prefixDir, "share/vulkan/icd.d/freedreno_icd.aarch64.json").exists() &&
@@ -207,7 +215,7 @@ class LinuxRuntime(private val context: Context) {
 
     fun getGraphicsMode(): String {
         return if (turnipUsable()) {
-            if (adrenoGeneration() == 8) "Turnip (sysmem) + Zink" else "Turnip + Zink"
+            if (useTurnipSysmem()) "Turnip (sysmem) + Zink" else "Turnip + Zink"
         } else {
             "Software (llvmpipe)"
         }
@@ -1187,7 +1195,7 @@ class LinuxRuntime(private val context: Context) {
             env["VK_ICD_FILENAMES"] = freedrenoIcd.absolutePath
             env["MESA_LOADER_DRIVER_OVERRIDE"] = "zink"
             env["GALLIUM_DRIVER"] = "zink"
-            if (adrenoGeneration() == 8) {
+            if (useTurnipSysmem()) {
                 // Adreno 8xx (Fold7: A830): GMEM rendering page-faults / hangs on current
                 // Turnip gen8 builds; system-memory rendering is the stable path.
                 env["TU_DEBUG"] = "sysmem"

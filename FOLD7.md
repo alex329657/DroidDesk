@@ -48,7 +48,11 @@ The app shows this checklist on first start until it is done or dismissed.
 - If the GPU self-test switched you to software rendering it writes
   `~/.config/droiddesk/force-llvmpipe`. After a Mesa update (`pkg upgrade`), delete that file
   and restart the desktop to try Turnip again. You can also create it yourself to force
-  llvmpipe.
+  llvmpipe. The self-test retries three times; timeouts while the desktop is still starting do
+  not trigger the fallback.
+- Adreno 8xx runs Turnip with `TU_DEBUG=sysmem` (stable, slower). To try the faster GMEM path
+  on a newer Mesa: `touch ~/.config/droiddesk/turnip-gmem` and restart the desktop; delete the
+  file if the desktop hangs or shows artefacts.
 - Turnip gen8 support for Adreno 830 is still young; the packaged Termux Mesa may not include
   it yet. The fallback keeps the desktop usable either way.
 - Chroot (rooted) mode gets the display-profile and Flex-mode features; the GPU changes apply
