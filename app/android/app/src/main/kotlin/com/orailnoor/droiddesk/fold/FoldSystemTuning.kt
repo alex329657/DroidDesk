@@ -66,11 +66,21 @@ object FoldSystemTuning {
     /**
      * Android 12+ kills "phantom" child processes beyond a small budget; a full XFCE session
      * crosses it quickly. Android 14+ exposes "Disable child process restrictions" in
-     * Developer options, which stores this global setting as false.
+     * Developer options. Older builds store it as a global setting; Android 14+ (checked on the
+     * Fold7, Android 17) stores the feature-flag override as a persistent system property.
      */
-    private fun phantomProcessMonitorDisabled(context: Context): Boolean? = runCatching {
-        Settings.Global.getString(context.contentResolver, "settings_enable_monitor_phantom_procs")
-    }.getOrNull()?.let { it.equals("false", ignoreCase = true) }
+    private fun phantomProcessMonitorDisabled(context: Context): Boolean? {
+        val value = runCatching {
+            Settings.Global.getString(context.contentResolver, PHANTOM_FLAG)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: runCatching {
+            ProcessBuilder("/system/bin/getprop", "persist.sys.fflag.override.$PHANTOM_FLAG")
+                .redirectErrorStream(true).start()
+                .let { p -> p.inputStream.bufferedReader().readText().trim().also { p.waitFor() } }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        return value?.equals("false", ignoreCase = true)
+    }
+
+    private const val PHANTOM_FLAG = "settings_enable_monitor_phantom_procs"
 
     private fun batteryUnrestricted(context: Context): Boolean {
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
