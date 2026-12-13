@@ -27,6 +27,9 @@ done
 [ "${1:-}" = "--" ] && shift
 [ $# -eq 0 ] && set -- bash -l
 
+# Debian has no idea of Android's time zone; without TZ everything shows UTC.
+tz=$(/system/bin/getprop persist.sys.timezone 2>/dev/null)
+
 binds=(--bind "$TMP:/tmp")
 [ -d "$PROJECTS_HOST" ] && binds+=(--bind "$PROJECTS_HOST:$PROJECTS")
 
@@ -38,5 +41,5 @@ exec "$PREFIX/bin/proot-distro" login debian --isolated "${binds[@]}" "${extra[@
         HOME=/root USER=root LOGNAME=root SHELL=/bin/bash \
         PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-truecolor}" \
-        LANG=C.UTF-8 DISPLAY="${DISPLAY:-:0}" \
+        LANG=C.UTF-8 DISPLAY="${DISPLAY:-:0}" TZ="${tz:-UTC}" \
         "$@"

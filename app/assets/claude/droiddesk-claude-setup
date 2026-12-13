@@ -28,7 +28,7 @@ mkdir -p "$PROJECTS_HOST" 2>/dev/null
     fail "No access to the phone's storage. Allow DroidDesk \"All files access\" (Settings > Apps > DroidDesk > Permissions), then run this again."
 
 step 3 "Installing tools in Debian: git, gh, tmux, ripgrep"
-packages="ca-certificates curl git gh tmux ripgrep less procps openssh-client xclip"
+packages="ca-certificates curl git gh tmux ripgrep less procps openssh-client xclip tzdata"
 missing=$("$DEBIAN" -- bash -c "for p in $packages; do dpkg -s \$p >/dev/null 2>&1 || echo \$p; done")
 if [ -n "$missing" ] || [ "$update" = 1 ]; then
     "$DEBIAN" -- bash -c "export DEBIAN_FRONTEND=noninteractive
@@ -76,6 +76,8 @@ set -as terminal-features "xterm*:extkeys"
 set -g allow-passthrough on
 set -g set-titles on
 set -g set-titles-string "#{pane_title}"
+# top: DroidDesk's dock covers the bottom row of a maximized terminal
+set -g status-position top
 set -g status-style "bg=colour236,fg=colour250"
 set -g status-left " #S "
 set -g status-left-length 40
