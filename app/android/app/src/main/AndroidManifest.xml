@@ -71,6 +71,23 @@
             android:resizeableActivity="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|navigation|colorMode" />
 
+        <!-- "Claude Code" launcher icon: starts Linux in Claude mode (runtime/ClaudeCode.kt). -->
+        <activity
+            android:name=".runtime.ClaudeCode$LaunchActivity"
+            android:label="Claude Code"
+            android:icon="@mipmap/ic_claude_code"
+            android:roundIcon="@mipmap/ic_claude_code"
+            android:exported="true"
+            android:taskAffinity="com.orailnoor.droiddesk.claude"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- The native X server must have a different Linux process and FD table than LorieView. -->
         <service
             android:name=".x11.X11ServerService"

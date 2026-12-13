@@ -387,6 +387,11 @@ class DroidDeskPlatform {
     await _channel.invokeMethod('launchDesktopActivity');
   }
 
+  /// Opens Claude Code: Claude mode when Linux is stopped, a terminal on a running desktop.
+  static Future<void> launchClaude() async {
+    await _channel.invokeMethod('launchClaude');
+  }
+
   static Future<String> executeCommand(String command) async {
     final result = await _channel.invokeMethod('executeCommand', {
       'command': command,

@@ -12,8 +12,15 @@ ROOTFS="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
 PROJECTS="/sdcard/ClaudeProjects"
 
 if [ ! -e "$ROOTFS/root/.local/share/claude" ] && [ ! -L "$ROOTFS/root/.local/bin/claude" ]; then
-    echo "Claude Code is not set up yet. Run: droiddesk-claude-setup" >&2
-    exit 1
+    # First run (e.g. from the Claude Code icon): set it up right here, in this terminal.
+    if [ -t 0 ] && [ -t 1 ]; then
+        echo "Claude Code is not set up yet; setting it up now."
+        "$PREFIX/bin/droiddesk-claude-setup" || exit 1
+        echo
+    else
+        echo "Claude Code is not set up yet. Run: droiddesk-claude-setup" >&2
+        exit 1
+    fi
 fi
 
 case "$PWD" in

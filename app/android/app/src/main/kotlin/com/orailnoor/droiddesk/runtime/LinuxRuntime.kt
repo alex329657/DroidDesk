@@ -68,6 +68,12 @@ class LinuxRuntime(private val context: Context) {
         // wrappers operate on the same session.
         @Volatile private var sessionProcess: Process? = null
         @Volatile private var dbusProcess: Process? = null
+        // Which desktop the running session started: "xfce4" or "claude" (Claude mode).
+        @Volatile private var sessionDesktop: String? = null
+
+        /** Claude mode: a window manager and one maximized terminal running Claude Code. */
+        const val CLAUDE_DESKTOP = "claude"
+        const val CLAUDE_PROJECTS = "/sdcard/ClaudeProjects"
     }
 
     @Volatile private var activeCommandProcess: Process? = null
@@ -192,7 +198,8 @@ class LinuxRuntime(private val context: Context) {
 
     // The non-root product ships one supported, touch-tuned desktop.
     // Ignore legacy callers that may still request an older DE option.
-    private fun normalizedDesktop(@Suppress("UNUSED_PARAMETER") desktopEnv: String): String = "xfce4"
+    private fun normalizedDesktop(desktopEnv: String): String =
+        if (desktopEnv == CLAUDE_DESKTOP) CLAUDE_DESKTOP else "xfce4"
 
     // ── Status ──
 
@@ -203,6 +210,9 @@ class LinuxRuntime(private val context: Context) {
     fun isRunning(): Boolean {
         return sessionProcess?.isAlive == true
     }
+
+    /** The desktop of the running session ("xfce4" or [CLAUDE_DESKTOP]), or null when stopped. */
+    fun runningDesktop(): String? = if (isRunning()) sessionDesktop else null
 
     fun getInstalledDE(): String {
         val marker = File(prefixDir, DE_MARKER)
@@ -2254,7 +2264,7 @@ class LinuxRuntime(private val context: Context) {
         // X server already exists, which corrupts DISPLAY on recent Android
         // releases. The session binary starts the same XFCE components and
         // preserves DroidDesk's prepared environment.
-        val desktopCommand = "xfce4-session"
+        val desktopCommand = if (selectedDesktop == CLAUDE_DESKTOP) claudeModeCommand() else "xfce4-session"
 
         val runScript = """
             # ── Disable AT-SPI accessibility bus ──
@@ -2314,6 +2324,7 @@ class LinuxRuntime(private val context: Context) {
             }
             .start()
         sessionProcess = startedSession
+        sessionDesktop = selectedDesktop
 
         Thread {
             try {
@@ -2338,6 +2349,7 @@ class LinuxRuntime(private val context: Context) {
             "lxqt" -> listOf("lxqt-session", "lxqt-panel")
             "mate" -> listOf("mate-session", "mate-panel")
             "kde" -> listOf("plasmashell")
+            CLAUDE_DESKTOP -> listOf("xfwm4", "xfce4-terminal")
             else -> listOf("xfdesktop", "xfce4-panel")
         }
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -2362,6 +2374,78 @@ class LinuxRuntime(private val context: Context) {
         }
         Log.w(TAG, "Timed out waiting for $desktopEnv to paint its first desktop frame")
         return false
+    }
+
+    /**
+     * Claude mode: instead of the XFCE session, only xfwm4 and one maximized terminal running
+     * `claude` (in tmux, so the conversation outlives the terminal). It starts faster, uses less
+     * memory, and leaves the screen to Claude: no panel or dock over the prompt. Closing the
+     * terminal opens a new one; the session ends when DroidDesk stops it.
+     */
+    private fun claudeModeCommand(): String {
+        val inner = "claude; echo; echo 'Claude Code exited. Type claude to open it again.'; exec bash -l"
+        // The session script embeds the command in `echo "..."` and `exec`, so it must be one
+        // word: put the script in a file.
+        val script = File(tmpDir, "droiddesk-claude-mode.sh")
+        script.writeText(claudeModeScript(inner))
+        return "${File(binDir, "bash").absolutePath} ${script.absolutePath}"
+    }
+
+    private fun claudeModeScript(inner: String): String {
+        return """
+            xfsettingsd >/dev/null 2>&1 &
+            xfwm4 --compositor=off >/dev/null 2>&1 &
+            cd "$CLAUDE_PROJECTS" 2>/dev/null || cd "${'$'}HOME"
+            while :; do
+                xfce4-terminal --disable-server --maximize --hide-menubar --hide-toolbar \
+                    --title="Claude Code" -x bash -lc "$inner"
+                sleep 1
+            done
+        """.trimIndent() + "\n"
+    }
+
+    /** Opens Claude Code in a new maximized terminal of the running full desktop. */
+    fun openClaudeTerminal() {
+        runDetached(
+            "cd \"$CLAUDE_PROJECTS\" 2>/dev/null || cd \"${'$'}HOME\"; " +
+                "xfce4-terminal --maximize --title='Claude Code' -x claude >/dev/null 2>&1 &",
+        )
+    }
+
+    /**
+     * Ends the running session but keeps the X server, so DesktopActivity can start another
+     * desktop on the same screen. Claude mode's window manager and terminal are not children
+     * the session process takes down with it, so they are stopped by name; Claude itself keeps
+     * running in its tmux session and reattaches on the next `claude`. Windows of other apps
+     * stay open on the new desktop.
+     */
+    fun stopSessionForSwitch() {
+        stopSession()
+        runCatching {
+            ProcessBuilder(
+                File(binDir, "bash").absolutePath, "-c",
+                "for p in xfce4-session xfce4-panel xfdesktop devilspie2 xfce4-terminal xfwm4 xfsettingsd; " +
+                    "do pkill -x ${'$'}p; done; true",
+            ).also { builder ->
+                builder.environment().clear()
+                builder.environment().putAll(getTermuxEnv())
+            }.start().waitFor()
+        }
+    }
+
+    /** Runs a shell command in DroidDesk's environment without waiting for it. */
+    private fun runDetached(command: String) {
+        runCatching {
+            ProcessBuilder(File(binDir, "bash").absolutePath, "-c", command)
+                .directory(homeDir)
+                .redirectErrorStream(true)
+                .redirectOutput(File("/dev/null"))
+                .also { builder ->
+                    builder.environment().clear()
+                    builder.environment().putAll(getTermuxEnv())
+                }
+                .start()
+        }.onFailure { Log.e(TAG, "Could not run: $command", it) }
     }
 
     fun stopSession() {

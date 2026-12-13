@@ -67,6 +67,7 @@ class DesktopActivity : Activity() {
     private var inputController: X11InputController? = null
     private var inputModeButton: Button? = null
     private var controlOverlay: LinearLayout? = null
+    private var desktopSwitchButton: android.widget.ImageButton? = null
     private var collapsedControl: View? = null
     private val collapsedFadeHandler = Handler(Looper.getMainLooper())
     private val fadeCollapsedControl = Runnable {
@@ -142,6 +143,13 @@ class DesktopActivity : Activity() {
 
         fun isOpen(): Boolean = current?.get()?.isFinishing == false
 
+        /** True while the desktop is on screen; Claude's notifications are skipped then. */
+        @Volatile var isVisibleToUser = false
+            private set
+
+        /** Extra telling an open desktop which desktop to show ("xfce4" or Claude mode). */
+        const val EXTRA_DESKTOP = "de"
+
         /** Closes the desktop screen, e.g. when the session is stopped from the notification. */
         fun finishIfOpen() {
             current?.get()?.let { activity -> activity.runOnUiThread { activity.finish() } }
@@ -207,8 +215,48 @@ class DesktopActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isVisibleToUser = true
         enableImmersiveMode()
         restartSessionIfStopped()
+    }
+
+    /**
+     * The launcher and the home screen reuse this screen (REORDER_TO_FRONT). When they ask for
+     * the other desktop (full XFCE vs. Claude mode), restart the session in the same X server;
+     * Claude's tmux session survives and the next `claude` reattaches to it.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_DESKTOP)?.let(::switchDesktop)
+        // Linux may have stopped (or never started, e.g. a screen Android restored after an
+        // update) while this screen stayed open: start the session that was asked for.
+        if (intent.getBooleanExtra("startSession", false) && !isSessionRunning()) {
+            shouldStartSession = true
+            if (inputController != null) startDesktopSessionIfRequested()
+        }
+    }
+
+    private fun switchDesktop(requested: String) {
+        if (sessionMode == "chroot" || requested == desktopEnv) return
+        val running = linuxRuntime.runningDesktop()
+        desktopEnv = requested
+        extraKeysBar?.setClaudeMode(requested == LinuxRuntime.CLAUDE_DESKTOP)
+        showDesktopSwitch()
+        if (running == null || running == requested) return
+        Log.i(TAG, "Switching desktop from $running to $requested")
+        Thread({
+            linuxRuntime.stopSessionForSwitch()
+            runOnUiThread { restartSessionIfStopped() }
+        }, "SwitchDesktop").start()
+    }
+
+    /** The switch button offers the other desktop: full XFCE from Claude mode and back. */
+    private fun showDesktopSwitch() {
+        val button = desktopSwitchButton ?: return
+        val claude = desktopEnv == LinuxRuntime.CLAUDE_DESKTOP
+        button.setImageResource(if (claude) R.drawable.ic_dd_desktop else R.drawable.ic_claude_code_notification)
+        button.contentDescription = if (claude) "Switch to the full desktop" else "Switch to Claude mode"
     }
 
     private fun isSessionRunning(): Boolean =
@@ -252,6 +300,7 @@ class DesktopActivity : Activity() {
     }
 
     override fun onPause() {
+        isVisibleToUser = false
         clipboardSync?.stop()
         super.onPause()
     }
@@ -422,6 +471,18 @@ class DesktopActivity : Activity() {
                 Toast.makeText(this@DesktopActivity, "Input mode: $text", Toast.LENGTH_SHORT).show()
             }
         }
+        desktopSwitchButton = iconButton(R.drawable.ic_dd_desktop, "").apply {
+            setOnClickListener {
+                val claude = desktopEnv == LinuxRuntime.CLAUDE_DESKTOP
+                Toast.makeText(
+                    this@DesktopActivity,
+                    if (claude) "Opening the full desktop…" else "Opening Claude mode…",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                switchDesktop(if (claude) "xfce4" else LinuxRuntime.CLAUDE_DESKTOP)
+            }
+        }
+        showDesktopSwitch()
         val hideButton = iconButton(R.drawable.ic_dd_close, "Hide desktop controls").apply {
             setOnClickListener { setControlsCollapsed(true) }
         }
@@ -437,6 +498,9 @@ class DesktopActivity : Activity() {
             addView(inputModeButton, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, buttonHeight,
             ))
+            if (sessionMode != "chroot") {
+                addView(desktopSwitchButton, LinearLayout.LayoutParams(buttonHeight, buttonHeight))
+            }
             addView(hideButton, LinearLayout.LayoutParams(buttonHeight, buttonHeight))
             // Start collapsed so the bar never covers windows until the user asks for it.
             visibility = View.INVISIBLE
@@ -480,7 +544,10 @@ class DesktopActivity : Activity() {
 
     /** Esc/Tab/Ctrl/Alt/arrow row that rides on top of the soft keyboard while it is open. */
     private fun addExtraKeysBar() {
-        val bar = ExtraKeysBar(this) { lorieView }.apply { visibility = View.GONE }
+        val bar = ExtraKeysBar(this) { lorieView }.apply {
+            visibility = View.GONE
+            setClaudeMode(desktopEnv == LinuxRuntime.CLAUDE_DESKTOP)
+        }
         extraKeysBar = bar
         placeholder.addView(bar, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,

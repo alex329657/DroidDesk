@@ -835,9 +835,14 @@ class MainActivity : FlutterActivity() {
                     val intent = desktopIntent().apply {
                         putExtra("startSession", !running)
                         putExtra("mode", if (rooted) "chroot" else "termux")
-                        putExtra("de", if (rooted) "xfce4" else linuxRuntime.getInstalledDE())
+                        putExtra("de", desktopToShow(rooted))
                     }
                     startActivity(intent)
+                    result.success(true)
+                }
+
+                "launchClaude" -> {
+                    com.orailnoor.droiddesk.runtime.ClaudeCode.launch(this)
                     result.success(true)
                 }
 
@@ -1004,9 +1009,13 @@ class MainActivity : FlutterActivity() {
         startActivity(desktopIntent().apply {
             putExtra("startSession", startSession)
             putExtra("mode", if (rooted) "chroot" else "termux")
-            putExtra("de", if (rooted) "xfce4" else linuxRuntime.getInstalledDE())
+            putExtra("de", desktopToShow(rooted))
         })
     }
+
+    /** The running desktop (full XFCE or Claude mode) is shown as it is; otherwise XFCE starts. */
+    private fun desktopToShow(rooted: Boolean): String =
+        if (rooted) "xfce4" else linuxRuntime.runningDesktop() ?: linuxRuntime.getInstalledDE()
 
     private fun runPackageOperation(
         flutterEngine: FlutterEngine,

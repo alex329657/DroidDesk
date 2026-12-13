@@ -10,7 +10,7 @@ PREFIX="@PREFIX@"
 ROOTFS="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
 PROJECTS_HOST="/storage/emulated/0/ClaudeProjects"
 DEBIAN="$PREFIX/bin/droiddesk-debian"
-TOTAL=7
+TOTAL=8
 update=0
 [ "${1:-}" = "--update" ] && update=1
 
@@ -30,7 +30,7 @@ mkdir -p "$PROJECTS_HOST" 2>/dev/null
 step 3 "Installing tools in Debian: git, gh, tmux, ripgrep"
 # tzdata-legacy: Android still reports old zone names (Europe/Kiev), which
 # Debian 13 moved out of tzdata; without them Debian silently falls back to UTC.
-packages="ca-certificates curl git gh tmux ripgrep less procps openssh-client xclip tzdata tzdata-legacy"
+packages="ca-certificates curl git gh tmux ripgrep less procps openssh-client xclip tzdata tzdata-legacy jq xdg-utils"
 missing=$("$DEBIAN" -- bash -c "for p in $packages; do dpkg -s \$p >/dev/null 2>&1 || echo \$p; done")
 if [ -n "$missing" ] || [ "$update" = 1 ]; then
     "$DEBIAN" -- bash -c "export DEBIAN_FRONTEND=noninteractive
@@ -87,7 +87,60 @@ set -g status-right " %H:%M "
 EOF
 fi
 
-step 6 "Adding Claude Code to the applications menu"
+step 6 "Connecting Claude to Android: links and notifications"
+bin="$ROOTFS/usr/local/bin"
+mkdir -p "$bin"
+# One line to DroidDesk's app bridge (an abstract Unix socket served by the Android app).
+# Perl because Debian's base system has it; bash cannot open Unix sockets.
+cat >"$bin/droiddesk-bridge" <<'BRIDGE'
+#!/usr/bin/perl
+# droiddesk: written by droiddesk-claude-setup
+use strict; use Socket;
+my $line = join(" ", @ARGV); $line =~ s/[\r\n]+/ /g;
+socket(my $s, AF_UNIX, SOCK_STREAM, 0) or exit 1;
+connect($s, pack_sockaddr_un("\0droiddesk.android-app-launcher")) or exit 1;
+print $s "$line\n"; close $s;
+BRIDGE
+cat >"$bin/droiddesk-open" <<'OPEN'
+#!/bin/sh
+# droiddesk: written by droiddesk-claude-setup. BROWSER for Debian: links open on Android.
+for url in "$@"; do /usr/local/bin/droiddesk-bridge "url:$url"; done
+OPEN
+# Claude Code hook (Notification and Stop); the JSON event arrives on stdin.
+cat >"$bin/droiddesk-notify" <<'NOTIFY'
+#!/bin/sh
+# droiddesk: written by droiddesk-claude-setup. Android notification from a Claude Code hook.
+event=$(cat)
+project=$(printf '%s' "$event" | jq -r '.cwd // empty' | sed 's|.*/||')
+if [ "${1:-}" = "--stop" ]; then
+    title="Claude has finished"
+    text="${project:+Project: $project}"
+else
+    title="Claude is waiting for you"
+    text=$(printf '%s' "$event" | jq -r '.message // empty')
+fi
+tab=$(printf '\t')
+/usr/local/bin/droiddesk-bridge "notify:$title$tab$text"
+exit 0
+NOTIFY
+chmod 755 "$bin/droiddesk-bridge" "$bin/droiddesk-open" "$bin/droiddesk-notify"
+settings="$ROOTFS/root/.claude/settings.json"
+mkdir -p "$(dirname "$settings")"
+[ -s "$settings" ] || echo '{}' >"$settings"
+# Replace only our own hook entries; anything the user added stays.
+cat >"$ROOTFS/root/.claude/droiddesk-hooks.jq" <<'JQ'
+def ours: (.hooks // []) | any(.command | tostring | test("droiddesk-notify"));
+.hooks.Notification = [(.hooks.Notification // [])[] | select(ours | not)]
+    + [{hooks: [{type: "command", command: "/usr/local/bin/droiddesk-notify"}]}]
+| .hooks.Stop = [(.hooks.Stop // [])[] | select(ours | not)]
+    + [{hooks: [{type: "command", command: "/usr/local/bin/droiddesk-notify --stop"}]}]
+JQ
+"$DEBIAN" -- sh -c 'f=/root/.claude/settings.json
+    jq -f /root/.claude/droiddesk-hooks.jq "$f" >"$f.new" && mv "$f.new" "$f"; r=$?
+    rm -f /root/.claude/droiddesk-hooks.jq; exit $r' ||
+    fail "could not add Claude Code hooks to /root/.claude/settings.json"
+
+step 7 "Adding Claude Code to the applications menu"
 apps="$PREFIX/share/applications"
 mkdir -p "$apps"
 cat >"$apps/claude-code.desktop" <<EOF
@@ -102,7 +155,7 @@ Categories=Development;
 EOF
 update-desktop-database "$apps" >/dev/null 2>&1 || true
 
-step 7 "Checking"
+step 8 "Checking"
 version=$(cd "$PROJECTS_HOST" && "$PREFIX/bin/claude" --version 2>&1) ||
     fail "claude does not start: $version"
 echo "    $version"

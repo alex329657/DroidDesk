@@ -19,6 +19,7 @@ import com.termux.x11.LorieView
  *
  * Ctrl and Alt are sticky: one tap holds them for the next key, a second tap locks them,
  * a third releases. Other keys stay pressed while touched so X11 auto-repeat works.
+ * In Claude mode the row starts with Claude Code's own keys (mode switch, interrupt, newline).
  */
 @SuppressLint("ViewConstructor")
 class ExtraKeysBar(
@@ -30,6 +31,8 @@ class ExtraKeysBar(
         class Code(label: String, val keyCode: Int) : Key(label)
         class Text(label: String, val text: String) : Key(label)
         class Modifier(label: String, val keyCode: Int) : Key(label)
+        /** A key pressed together with modifiers, e.g. Shift+Tab. */
+        class Combo(label: String, val modifiers: List<Int>, val keyCode: Int) : Key(label)
     }
 
     private enum class Sticky { OFF, ONCE, LOCKED }
@@ -42,7 +45,7 @@ class ExtraKeysBar(
             }
     }
 
-    private val keys = listOf(
+    private val defaultKeys = listOf(
         Key.Code("ESC", KeyEvent.KEYCODE_ESCAPE),
         Key.Code("TAB", KeyEvent.KEYCODE_TAB),
         Key.Modifier("CTRL", KeyEvent.KEYCODE_CTRL_LEFT),
@@ -60,6 +63,31 @@ class ExtraKeysBar(
         Key.Text("|", "|"),
     )
 
+    // Claude Code: Shift+Tab cycles permission modes, Ctrl+C interrupts, Ctrl+J inserts a
+    // newline in the prompt (Enter would send it), Esc Esc rewinds.
+    private val claudeKeys = listOf(
+        Key.Code("ESC", KeyEvent.KEYCODE_ESCAPE),
+        Key.Combo("⇧TAB", listOf(KeyEvent.KEYCODE_SHIFT_LEFT), KeyEvent.KEYCODE_TAB),
+        Key.Combo("^C", listOf(KeyEvent.KEYCODE_CTRL_LEFT), KeyEvent.KEYCODE_C),
+        Key.Combo("⏎ NEW LINE", listOf(KeyEvent.KEYCODE_CTRL_LEFT), KeyEvent.KEYCODE_J),
+        Key.Code("↑", KeyEvent.KEYCODE_DPAD_UP),
+        Key.Code("↓", KeyEvent.KEYCODE_DPAD_DOWN),
+        Key.Code("←", KeyEvent.KEYCODE_DPAD_LEFT),
+        Key.Code("→", KeyEvent.KEYCODE_DPAD_RIGHT),
+        Key.Text("/", "/"),
+        Key.Text("@", "@"),
+        Key.Text("!", "!"),
+        Key.Code("TAB", KeyEvent.KEYCODE_TAB),
+        Key.Modifier("CTRL", KeyEvent.KEYCODE_CTRL_LEFT),
+        Key.Modifier("ALT", KeyEvent.KEYCODE_ALT_LEFT),
+        Key.Code("HOME", KeyEvent.KEYCODE_MOVE_HOME),
+        Key.Code("END", KeyEvent.KEYCODE_MOVE_END),
+        Key.Code("PGUP", KeyEvent.KEYCODE_PAGE_UP),
+        Key.Code("PGDN", KeyEvent.KEYCODE_PAGE_DOWN),
+    )
+
+    private var claudeMode: Boolean? = null
+
     private val modifiers = mutableListOf<ModifierState>()
     private val density = resources.displayMetrics.density
 
@@ -67,13 +95,26 @@ class ExtraKeysBar(
         isHorizontalScrollBarEnabled = false
         isFillViewport = true
         setBackgroundColor(Color.argb(240, 20, 26, 36))
+        setClaudeMode(false)
+    }
+
+    /** Switches between the general key row and the one for Claude Code. */
+    fun setClaudeMode(enabled: Boolean) {
+        if (claudeMode == enabled) return
+        claudeMode = enabled
+        releaseAll()
+        modifiers.clear()
+        removeAllViews()
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), 0, dp(4), 0)
         }
-        keys.forEach { key -> row.addView(createKey(key), keyLayoutParams()) }
+        (if (enabled) claudeKeys else defaultKeys).forEach { key ->
+            row.addView(createKey(key), keyLayoutParams())
+        }
         addView(row)
+        scrollTo(0, 0)
     }
 
     /** Releases one-shot modifiers after the user typed a key; called from the IME input path. */
@@ -105,6 +146,15 @@ class ExtraKeysBar(
                 }
             }
             is Key.Code -> setOnTouchListener { view, event -> handleCodeTouch(view, event, key.keyCode) }
+            is Key.Combo -> setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                val view = lorieView() ?: return@setOnClickListener
+                key.modifiers.forEach { view.sendKeyEvent(0, it, true) }
+                view.sendKeyEvent(0, key.keyCode, true)
+                view.sendKeyEvent(0, key.keyCode, false)
+                key.modifiers.asReversed().forEach { view.sendKeyEvent(0, it, false) }
+                onKeyTyped()
+            }
             is Key.Text -> setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 lorieView()?.sendTextEvent(key.text.toByteArray(Charsets.UTF_8))

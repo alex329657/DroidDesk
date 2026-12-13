@@ -235,6 +235,38 @@ class HomeScreen extends StatelessWidget {
 
                               const SizedBox(height: 10),
 
+                              // ── Claude Code (runs in the PRoot Debian container) ──
+                              if (!state.hasRoot) ...[
+                                _ActionCard(
+                                  icon: Icons.auto_awesome_rounded,
+                                  title: 'Claude Code',
+                                  subtitle: state.optionalApps['proot_debian'] ==
+                                          true
+                                      ? 'AI coding in /sdcard/ClaudeProjects'
+                                      : 'Install "Debian (PRoot)" from Add applications first',
+                                  color: const Color(0xFFE8875F),
+                                  gradient: DroidTheme.primaryGradient,
+                                  onTap: () {
+                                    if (!state.isDEInstalled ||
+                                        state.optionalApps['proot_debian'] !=
+                                            true) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Claude Code needs the desktop and "Debian (PRoot)". '
+                                            'Install Debian from Add applications.',
+                                          ),
+                                          backgroundColor: DroidTheme.error,
+                                        ),
+                                      );
+                                      return;
+                                    }
+                                    state.launchClaude();
+                                  },
+                                ),
+                                const SizedBox(height: 10),
+                              ],
+
                               // ── Terminal ──
                               _ActionCard(
                                 icon: Icons.terminal_rounded,

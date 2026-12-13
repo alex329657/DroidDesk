@@ -777,6 +777,17 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> launchClaude() async {
+    try {
+      await DroidDeskPlatform.launchClaude();
+      _isRunning = true;
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = 'Failed to launch Claude Code: $e';
+      notifyListeners();
+    }
+  }
+
   Future<void> stopLinux() async {
     try {
       await DroidDeskPlatform.stopLinux();

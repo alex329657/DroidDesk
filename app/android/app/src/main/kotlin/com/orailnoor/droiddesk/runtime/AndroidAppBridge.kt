@@ -315,6 +315,8 @@ object AndroidAppBridge {
                 val command = client.inputStream.bufferedReader().readLine()?.trim().orEmpty()
                 if (command.startsWith("action:")) {
                     launchSystemAction(context, command.removePrefix("action:"))
+                } else if (ClaudeCode.handleBridgeCommand(context, command)) {
+                    // Link or notification from Claude Code in Debian.
                 } else {
                     launchPackage(context, command)
                 }
