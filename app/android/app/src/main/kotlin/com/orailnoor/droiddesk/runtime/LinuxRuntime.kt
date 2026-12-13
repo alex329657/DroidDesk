@@ -541,6 +541,21 @@ class LinuxRuntime(private val context: Context) {
                 new_prefix="${prefixDir.absolutePath}"
                 old_home="/data/data/com.termux""/files/home"
                 new_home="${homeDir.absolutePath}"
+                # "--scripts" runs before every dpkg call: rewrite maintainer scripts
+                # with Android's toybox grep/sed, so a Termux grep/sed/find that is
+                # itself mid-upgrade cannot leave a postinst with Termux's prefix
+                # (seen on the Fold7: "unable to execute ... less.postinst").
+                if [ "${'$'}1" = "--scripts" ]; then
+                    info="${prefixDir.absolutePath}/var/lib/dpkg/info"
+                    /system/bin/grep -lF "/data/data/com.termux/files" \
+                        "${'$'}info"/*inst "${'$'}info"/*rm "${'$'}info"/*.config 2>/dev/null |
+                    while IFS= read -r file; do
+                        /system/bin/sed -i \
+                            -e "s|${'$'}old_prefix|${'$'}new_prefix|g" \
+                            -e "s|${'$'}old_home|${'$'}new_home|g" "${'$'}file"
+                    done
+                    exit 0
+                fi
                 # "--all" rescans everything once (repairs older installs);
                 # otherwise only files changed since the dpkg run began.
                 if [ "${'$'}1" = "--all" ]; then
@@ -618,6 +633,7 @@ class LinuxRuntime(private val context: Context) {
                 cd "${prefixDir.absolutePath}" || exit 1
                 scan_marker="${tmpDir.absolutePath}/dpkg-shebang-scan-${'$'}${'$'}"
                 : > "${'$'}scan_marker"
+                "${relocateShebangs.absolutePath}" --scripts
                 "${dpkgReal.absolutePath}" --force-not-root --force-script-chrootless --root="${dpkgRoot.absolutePath}" --admindir="${dpkgRoot.absolutePath}/var/lib/dpkg" ${'$'}args
                 status=${'$'}?
                 "${relocateShebangs.absolutePath}" "${'$'}scan_marker"
