@@ -69,6 +69,7 @@ if [ ! -f "$tmux_conf" ] || grep -q '^# droiddesk' "$tmux_conf"; then
     cat >"$tmux_conf" <<'EOF'
 # droiddesk: written by droiddesk-claude-setup; delete this line to keep your own edits
 set -g escape-time 0
+set -g focus-events on
 set -g mouse on
 set -g history-limit 50000
 set -g default-terminal "tmux-256color"
