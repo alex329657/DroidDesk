@@ -64,6 +64,8 @@ static int (*real_mknodat)(int, const char *, mode_t, dev_t) = NULL;
 static int (*real_mkfifo)(const char *, mode_t) = NULL;
 static int (*real_mkfifoat)(int, const char *, mode_t) = NULL;
 static void *(*real_dlopen)(const char *, int) = NULL;
+static int (*real_execve)(const char *, char *const [], char *const []) = NULL;
+static int (*real_execvp)(const char *, char *const []) = NULL;
 
 static volatile int hook_initialized = 0;
 static volatile int hook_initializing = 0;
@@ -116,6 +118,8 @@ static void do_init() {
     real_mkfifo = dlsym(RTLD_NEXT, "mkfifo");
     real_mkfifoat = dlsym(RTLD_NEXT, "mkfifoat");
     real_dlopen = dlsym(RTLD_NEXT, "dlopen");
+    real_execve = dlsym(RTLD_NEXT, "execve");
+    real_execvp = dlsym(RTLD_NEXT, "execvp");
     __sync_synchronize();
     hook_initialized = 1;
     __sync_lock_release(&hook_initializing);
@@ -536,3 +540,87 @@ void *dlopen(const char *filename, int flag) {
     }
     return ret;
 }
+
+/*
+ * Script execution. Termux packages ship maintainer scripts and tools whose
+ * "#!" line points at Termux's prefix, which does not exist here; the kernel
+ * then fails execve() with ENOENT. dpkg runs a new package's preinst straight
+ * from tmp.ci within the same --unpack call, so nothing can rewrite it first
+ * (seen on the Fold7 upgrading nodejs). Run such scripts through the
+ * relocated interpreter instead. Returns -2 when the path is not one of them.
+ */
+extern char **environ;
+
+static int exec_relocated_script(const char *path, char *const argv[], char *const envp[]) {
+    if (!path || !strchr(path, '/') || !real_open || !real_execve) return -2;
+    char pbuf[1024];
+    const char *file = rewrite_path(path, pbuf, sizeof(pbuf));
+    int fd = real_open(file, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -2;
+    char line[512];
+    ssize_t n = read(fd, line, sizeof(line) - 1);
+    close(fd);
+    if (n < 4 || line[0] != '#' || line[1] != '!') return -2;
+    line[n] = '\0';
+    char *eol = strchr(line, '\n');
+    if (!eol) return -2;
+    *eol = '\0';
+    if (eol > line && eol[-1] == '\r') eol[-1] = '\0';
+
+    char *p = line + 2;
+    while (*p == ' ' || *p == '\t') p++;
+    char *interp = p;
+    while (*p && *p != ' ' && *p != '\t') p++;
+    char *opt = NULL;
+    if (*p) {
+        *p++ = '\0';
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p) {
+            opt = p;
+            char *end = opt + strlen(opt);
+            while (end > opt && (end[-1] == ' ' || end[-1] == '\t')) *--end = '\0';
+        }
+    }
+    if (strncmp(interp, "/data/data/com.termux/", 22) != 0) return -2;
+
+    char ibuf[1024];
+    const char *new_interp = rewrite_path(interp, ibuf, sizeof(ibuf));
+    size_t argc = 0;
+    while (argv && argv[argc]) argc++;
+    char **nargv = malloc((argc + 4) * sizeof(char *));
+    if (!nargv) return -2;
+    size_t k = 0;
+    nargv[k++] = (char *)new_interp;
+    if (opt) nargv[k++] = opt;
+    nargv[k++] = (char *)file;
+    for (size_t i = 1; i < argc; i++) nargv[k++] = argv[i];
+    nargv[k] = NULL;
+    int ret = real_execve(new_interp, nargv, envp);
+    int saved = errno;
+    free(nargv);
+    errno = saved;
+    return ret;
+}
+
+int execve(const char *path, char *const argv[], char *const envp[]) {
+    setup();
+    int ret = exec_relocated_script(path, argv, envp);
+    if (ret != -2) return ret;
+    char buf[1024];
+    const char *target = path;
+    if (path && strncmp(path, TERMUX_PREFIX, strlen(TERMUX_PREFIX)) == 0) {
+        target = rewrite_path(path, buf, sizeof(buf));
+    }
+    return real_execve(target, argv, envp);
+}
+
+int execv(const char *path, char *const argv[]) {
+    return execve(path, argv, environ);
+}
+
+int execvp(const char *file, char *const argv[]) {
+    setup();
+    if (file && strchr(file, '/')) return execve(file, argv, environ);
+    return real_execvp(file, argv);
+}
+
