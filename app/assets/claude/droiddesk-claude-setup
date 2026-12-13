@@ -28,7 +28,9 @@ mkdir -p "$PROJECTS_HOST" 2>/dev/null
     fail "No access to the phone's storage. Allow DroidDesk \"All files access\" (Settings > Apps > DroidDesk > Permissions), then run this again."
 
 step 3 "Installing tools in Debian: git, gh, tmux, ripgrep"
-packages="ca-certificates curl git gh tmux ripgrep less procps openssh-client xclip tzdata"
+# tzdata-legacy: Android still reports old zone names (Europe/Kiev), which
+# Debian 13 moved out of tzdata; without them Debian silently falls back to UTC.
+packages="ca-certificates curl git gh tmux ripgrep less procps openssh-client xclip tzdata tzdata-legacy"
 missing=$("$DEBIAN" -- bash -c "for p in $packages; do dpkg -s \$p >/dev/null 2>&1 || echo \$p; done")
 if [ -n "$missing" ] || [ "$update" = 1 ]; then
     "$DEBIAN" -- bash -c "export DEBIAN_FRONTEND=noninteractive
