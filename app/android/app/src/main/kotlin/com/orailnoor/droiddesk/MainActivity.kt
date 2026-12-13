@@ -78,6 +78,7 @@ class MainActivity : FlutterActivity() {
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
+            reserveNavigationBarSpace()
         }
         linuxRuntime = LinuxRuntime(this)
         chrootRuntime = ChrootRuntime(this)
@@ -106,6 +107,29 @@ class MainActivity : FlutterActivity() {
             }
             startActivity(autoStartIntent)
         }
+    }
+
+    /**
+     * Flutter's SafeArea got no bottom padding here, so on the Fold7's inner screen Samsung's
+     * pinned taskbar (reported as a 126 px navigationBars inset) covered bottom buttons such as
+     * "Launch DroidDesk". Pad the content view by the navigation bar / taskbar height and hand
+     * Flutter insets without it, so the space is never reserved twice.
+     */
+    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    private fun reserveNavigationBarSpace() {
+        val content = findViewById<android.view.View>(android.R.id.content) ?: return
+        content.setOnApplyWindowInsetsListener { view, insets ->
+            val types = android.view.WindowInsets.Type.navigationBars() or
+                android.view.WindowInsets.Type.tappableElement()
+            val bottom = insets.getInsets(types).bottom
+            view.setPadding(0, 0, 0, bottom)
+            val rest = android.view.WindowInsets.Builder(insets)
+                .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.NONE)
+                .setInsets(android.view.WindowInsets.Type.tappableElement(), android.graphics.Insets.NONE)
+                .build()
+            view.onApplyWindowInsets(rest)
+        }
+        content.requestApplyInsets()
     }
 
     override fun onResume() {
