@@ -39,8 +39,10 @@ if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
     # (Ctrl+B D) or closing the terminal returns at once. /tmp is shared, so both see
     # the same tmux socket.
     if ! "$debian" -- tmux has-session -t "=$name" 2>/dev/null; then
-        nohup "$debian" --keep-alive --work-dir "$dir" -- \
-            tmux new-session -d -s "$name" -c "$dir" claude </dev/null >/dev/null 2>&1 &
+        # The subshell makes it an orphan: as our own child it would keep the terminal's
+        # proot (this process after exec) waiting for it.
+        (nohup "$debian" --keep-alive --work-dir "$dir" -- \
+            tmux new-session -d -s "$name" -c "$dir" claude </dev/null >/dev/null 2>&1 &)
         for _ in 1 2 3 4 5 6 7 8 9 10; do
             sleep 0.5
             "$debian" -- tmux has-session -t "=$name" 2>/dev/null && break
