@@ -258,12 +258,13 @@ class LinuxRuntime(private val context: Context) {
             #!${File(binDir, "bash").absolutePath}
             export DISPLAY="${'$'}{DISPLAY:-:0}"
             export TMPDIR="${tmpDir.absolutePath}"
+            # proot-distro never hands PROOT_TMP_DIR/PROOT_LOADER to proot (a guest
+            # --env does not reach it either); droiddesk-proot sets them.
+            export PD_PROOT_BIN="${File(binDir, "droiddesk-proot").absolutePath}"
             mkdir -p "${tmpDir.absolutePath}/proot"
             exec "${File(binDir, "proot-distro").absolutePath}" login debian \
                 --bind "${tmpDir.absolutePath}:/tmp" \
-                --env PROOT_TMP_DIR="${tmpDir.absolutePath}/proot" \
-                --env PROOT_LOADER="${File(prefixDir, "libexec/proot/loader").absolutePath}" \
-                --env PROOT_LOADER_32="${File(prefixDir, "libexec/proot/loader32").absolutePath}" -- \
+                -- \
                 env DISPLAY="${'$'}DISPLAY" TERM="${'$'}{TERM:-xterm-256color}" bash -l
             """.trimIndent() + "\n",
         )
@@ -274,13 +275,14 @@ class LinuxRuntime(private val context: Context) {
             """
             #!${File(binDir, "bash").absolutePath}
             export TMPDIR="${tmpDir.absolutePath}"
+            # proot-distro never hands PROOT_TMP_DIR/PROOT_LOADER to proot (a guest
+            # --env does not reach it either); droiddesk-proot sets them.
+            export PD_PROOT_BIN="${File(binDir, "droiddesk-proot").absolutePath}"
             mkdir -p "${tmpDir.absolutePath}/proot"
             mode="${'$'}{1:-gui}"
             exec "${File(binDir, "proot-distro").absolutePath}" login debian \
                 --bind "${tmpDir.absolutePath}:/tmp" \
-                --env PROOT_TMP_DIR="${tmpDir.absolutePath}/proot" \
-                --env PROOT_LOADER="${File(prefixDir, "libexec/proot/loader").absolutePath}" \
-                --env PROOT_LOADER_32="${File(prefixDir, "libexec/proot/loader32").absolutePath}" -- \
+                -- \
                 bash -s -- "${'$'}mode" <<'DROIDDESK_DEBIAN_APPS'
             mode="${'$'}1"
             case "${'$'}mode" in
@@ -345,6 +347,7 @@ class LinuxRuntime(private val context: Context) {
             ensureAptDirectories()
             wrapDpkgForPath()
             wrapUpdateAlternatives()
+            installClaudeScripts()
             ensureSocketHookPrebuilt()
             return
         }
@@ -400,6 +403,8 @@ class LinuxRuntime(private val context: Context) {
         // Wrap update-alternatives so its postinst invocations don't fail under
         // our relocated root (it otherwise double-prefixes absolute paths).
         wrapUpdateAlternatives()
+
+        installClaudeScripts()
 
         // Copy prebuilt socket hook from jniLibs to prefix/lib
         ensureSocketHookPrebuilt()
@@ -646,6 +651,54 @@ class LinuxRuntime(private val context: Context) {
             Log.i(TAG, "Installed dpkg wrapper at ${dpkgBin.absolutePath}")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to install dpkg wrapper: ${e.message}")
+        }
+    }
+
+    /**
+     * Claude Code has no Android build, so it runs in the PRoot Debian container.
+     * These scripts make that invisible: `claude` starts it in Debian (in tmux, in
+     * /sdcard/ClaudeProjects), `droiddesk-claude-setup` installs it there and
+     * `droiddesk-debian` is the shared entry point. They are rewritten on every
+     * start so app updates reach them. See DroidDeskFold7Claude_АРХІТЕКТУРА.md.
+     */
+    private fun installClaudeScripts() {
+        try {
+            // proot-distro 5 drops the caller's PROOT_* variables, so proot looked
+            // for Termux's tmp dir and loader and failed ("can't create glue
+            // rootfs"). It does honour PD_PROOT_BIN, so point that here. The
+            // socket hook must not be preloaded into proot or its glibc guests.
+            File(binDir, "droiddesk-proot").apply {
+                delete()
+                writeText(
+                    """
+                    #!/system/bin/sh
+                    export PROOT_TMP_DIR="${tmpDir.absolutePath}/proot"
+                    export PROOT_LOADER="${File(prefixDir, "libexec/proot/loader").absolutePath}"
+                    export PROOT_LOADER_32="${File(prefixDir, "libexec/proot/loader32").absolutePath}"
+                    mkdir -p "${'$'}PROOT_TMP_DIR"
+                    unset LD_PRELOAD
+                    exec "${File(binDir, "proot").absolutePath}" "${'$'}@"
+                    """.trimIndent() + "\n",
+                )
+                setExecutable(true, false)
+            }
+            for (name in listOf("droiddesk-debian", "droiddesk-claude-setup", "claude")) {
+                val text = context.assets.open("flutter_assets/assets/claude/$name")
+                    .bufferedReader().use { it.readText() }
+                    // A CRLF checkout would make the #! line "bash\r": bad interpreter.
+                    .replace("\r\n", "\n")
+                    .replace("@PREFIX@", prefixDir.absolutePath)
+                    .replace("@TMPDIR@", tmpDir.absolutePath)
+                // delete() first: `claude` may be npm's symlink into a package,
+                // and writing through it would overwrite the package's CLI.
+                File(binDir, name).apply {
+                    delete()
+                    writeText(text)
+                    setExecutable(true, false)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to install Claude Code scripts: ${e.message}")
         }
     }
 

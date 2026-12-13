@@ -1,0 +1,32 @@
+#!@PREFIX@/bin/bash
+# `claude` for DroidDesk. Claude Code ships no Android build, so it runs in the
+# Debian container; this wrapper makes that invisible. Installed by DroidDesk.
+#
+# Projects live in /sdcard/ClaudeProjects, which has the same path in DroidDesk
+# and in Debian, so file paths in Claude's answers work on both sides.
+# With no arguments in a terminal, Claude runs in a tmux session named after
+# the project: closing the terminal or folding the phone keeps the session, and
+# running `claude` again in the same folder brings it back.
+PREFIX="@PREFIX@"
+ROOTFS="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
+PROJECTS="/sdcard/ClaudeProjects"
+
+if [ ! -e "$ROOTFS/root/.local/share/claude" ] && [ ! -L "$ROOTFS/root/.local/bin/claude" ]; then
+    echo "Claude Code is not set up yet. Run: droiddesk-claude-setup" >&2
+    exit 1
+fi
+
+case "$PWD" in
+    "$PROJECTS" | "$PROJECTS"/*) dir="$PWD" ;;
+    /storage/emulated/0/ClaudeProjects | /storage/emulated/0/ClaudeProjects/*)
+        dir="/sdcard${PWD#/storage/emulated/0}" ;;
+    *) dir="$PROJECTS" ;;
+esac
+
+if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+    name="$(basename "$dir")"
+    name="claude-${name//[^A-Za-z0-9_-]/_}"
+    exec "$PREFIX/bin/droiddesk-debian" --keep-alive --work-dir "$dir" -- \
+        tmux new-session -A -s "$name" -c "$dir" claude
+fi
+exec "$PREFIX/bin/droiddesk-debian" --work-dir "$dir" -- claude "$@"

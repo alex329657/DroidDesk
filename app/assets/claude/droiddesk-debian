@@ -1,0 +1,42 @@
+#!@PREFIX@/bin/bash
+# Run a command in DroidDesk's Debian container with the environment that
+# Claude Code needs. Installed by DroidDesk; @PREFIX@ and @TMPDIR@ are filled in.
+#
+#   droiddesk-debian                          login shell
+#   droiddesk-debian [--work-dir DIR] -- CMD  run CMD in DIR
+#   --keep-alive                              do not kill processes left behind
+#                                             (the tmux server) when CMD exits
+#
+# --isolated keeps DroidDesk's prefix out of Debian: otherwise proot-distro puts
+# $PREFIX/bin on PATH and Android builds (python3, node, ...) shadow Debian's.
+# Only /sdcard/ClaudeProjects of the phone's storage is visible inside.
+PREFIX="@PREFIX@"
+TMP="@TMPDIR@"
+PROJECTS_HOST="/storage/emulated/0/ClaudeProjects"
+PROJECTS="/sdcard/ClaudeProjects"
+
+workdir=/root
+extra=()
+while :; do
+    case "${1:-}" in
+        --work-dir) workdir="$2"; shift 2 ;;
+        --keep-alive) extra+=(--no-kill-on-exit); shift ;;
+        *) break ;;
+    esac
+done
+[ "${1:-}" = "--" ] && shift
+[ $# -eq 0 ] && set -- bash -l
+
+binds=(--bind "$TMP:/tmp")
+[ -d "$PROJECTS_HOST" ] && binds+=(--bind "$PROJECTS_HOST:$PROJECTS")
+
+# proot-distro does not hand PROOT_TMP_DIR/PROOT_LOADER to proot; this wrapper does.
+export PD_PROOT_BIN="$PREFIX/bin/droiddesk-proot"
+exec "$PREFIX/bin/proot-distro" login debian --isolated "${binds[@]}" "${extra[@]}" \
+    --work-dir "$workdir" -- \
+    /usr/bin/env -i \
+        HOME=/root USER=root LOGNAME=root SHELL=/bin/bash \
+        PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-truecolor}" \
+        LANG=C.UTF-8 DISPLAY="${DISPLAY:-:0}" \
+        "$@"
