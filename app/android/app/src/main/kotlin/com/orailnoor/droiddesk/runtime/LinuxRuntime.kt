@@ -2383,7 +2383,7 @@ class LinuxRuntime(private val context: Context) {
      * terminal opens a new one; the session ends when DroidDesk stops it.
      */
     private fun claudeModeCommand(): String {
-        val inner = "claude; echo; echo 'Claude Code exited. Type claude to open it again.'; exec bash -l"
+        val inner = "claude; echo; echo 'Claude Code was closed or detached. Type claude to return to it.'; exec bash -l"
         // The session script embeds the command in `echo "..."` and `exec`, so it must be one
         // word: put the script in a file.
         val script = File(tmpDir, "droiddesk-claude-mode.sh")

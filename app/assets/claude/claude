@@ -5,8 +5,8 @@
 # Projects live in /sdcard/ClaudeProjects, which has the same path in DroidDesk
 # and in Debian, so file paths in Claude's answers work on both sides.
 # With no arguments in a terminal, Claude runs in a tmux session named after
-# the project: closing the terminal or folding the phone keeps the session, and
-# running `claude` again in the same folder brings it back.
+# the project: closing the terminal, detaching (Ctrl+B D) or folding the phone
+# keeps the session, and running `claude` again in the same folder brings it back.
 PREFIX="@PREFIX@"
 ROOTFS="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
 PROJECTS="/sdcard/ClaudeProjects"
@@ -33,7 +33,19 @@ esac
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
     name="$(basename "$dir")"
     name="claude-${name//[^A-Za-z0-9_-]/_}"
-    exec "$PREFIX/bin/droiddesk-debian" --keep-alive --work-dir "$dir" -- \
-        tmux new-session -A -s "$name" -c "$dir" claude
+    debian="$PREFIX/bin/droiddesk-debian"
+    # The tmux server (and Claude in it) lives in its own background proot, which stays
+    # until the server exits. The terminal's proot only runs the client, so detaching
+    # (Ctrl+B D) or closing the terminal returns at once. /tmp is shared, so both see
+    # the same tmux socket.
+    if ! "$debian" -- tmux has-session -t "=$name" 2>/dev/null; then
+        nohup "$debian" --keep-alive --work-dir "$dir" -- \
+            tmux new-session -d -s "$name" -c "$dir" claude </dev/null >/dev/null 2>&1 &
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 0.5
+            "$debian" -- tmux has-session -t "=$name" 2>/dev/null && break
+        done
+    fi
+    exec "$debian" --work-dir "$dir" -- tmux attach-session -t "=$name"
 fi
 exec "$PREFIX/bin/droiddesk-debian" --work-dir "$dir" -- claude "$@"
