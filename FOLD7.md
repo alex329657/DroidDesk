@@ -37,7 +37,7 @@ Local build: `cd app && flutter build apk --release --dart-define=DROIDDESK_REPO
 
 1. Developer options → **Disable child process restrictions** → on.
 2. Apps → DroidDesk → Battery → **Unrestricted**.
-3. Display → **Apps on cover screen** → DroidDesk → **Always** (otherwise folding stops it).
+3. Display → **Continue apps on cover screen** → **Always** (otherwise folding stops it; One UI 9 has one switch for all apps, older versions list DroidDesk separately as "Apps on cover screen").
 
 The app shows this checklist on first start until it is done or dismissed.
 
@@ -73,6 +73,9 @@ Tested on SM-F966B (12/512 GB), Android 17, One UI 9, non-root runtime.
 | **Soft keyboard covers the terminal prompt.** | The desktop window is edge-to-edge, so `adjustResize` never shrinks it. | The keyboard + extra-keys height is reserved as a bottom content inset of the X screen (the same mechanism as Flex mode; the larger inset wins). A maximized window keeps its last line above the keyboard. |
 | Cursor hard to find on both panels (thin I-beam over a dark terminal). | 32 px cursor, no cursor theme set. | 48 px on cover/inner, themed cursor (Adwaita, breeze, DMZ) via xsettings and `Xcursor.theme`. |
 | Survival checklist kept asking for "Disable child process restrictions" after it was enabled. | Android 14+ stores the flag as `persist.sys.fflag.override.settings_enable_monitor_phantom_procs`, not in `Settings.Global`. | The check reads `Settings.Global` first, then the system property. |
+| **In-app upgrade stops at `less`**: `unable to execute installed less package post-installation script … No such file or directory`. | The relocator uses Termux's own `find`/`grep`/`sed`; they were being upgraded in the same apt run, so `less.postinst` kept Termux's `#!`. | Before each dpkg call the wrapper runs `droiddesk-relocate-shebangs --scripts`, which rewrites maintainer scripts with Android's toybox `grep`/`sed`. |
+| **Upgrade stops at `nodejs`**: `unable to execute new nodejs package pre-installation script (…/tmp.ci/preinst)`. | dpkg runs a new package's `preinst` from `tmp.ci` inside the same `--unpack` call, so no relocation pass can reach it. | `libsocket_hook.so` hooks `execve`/`execv`/`execvp`: a script whose `#!` interpreter is under Termux's prefix runs through the relocated interpreter. The hook is rebuilt on the phone when its source changes. |
+| "Launch DroidDesk" and other bottom buttons hidden under the Samsung taskbar. | `MainActivity` is edge-to-edge and Flutter's `SafeArea` got no bottom inset for the pinned taskbar (126 px `navigationBars`). | The content view is padded by the navigation bar / taskbar height, and Flutter receives insets without it. |
 | GPU self-test dropped to llvmpipe on a slow start. | `glxinfo` timeouts or "unable to open display" counted as a GPU failure. | Three attempts 5 s apart; timeouts and display errors are "inconclusive" and never trigger the fallback. |
 
 Notes for users:

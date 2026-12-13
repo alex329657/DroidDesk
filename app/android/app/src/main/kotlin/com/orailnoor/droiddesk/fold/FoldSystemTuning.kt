@@ -103,7 +103,7 @@ object FoldSystemTuning {
             if (!batteryOk) {
                 add("Settings → Apps → DroidDesk → Battery → \"Unrestricted\".")
             }
-            add("Settings → Display → \"Apps on cover screen\" → set DroidDesk to \"Always\" " +
+            add("Settings → Display → \"Continue apps on cover screen\" → \"Always\" " +
                 "so the desktop keeps running when you fold the phone.")
         }
         AlertDialog.Builder(activity)
